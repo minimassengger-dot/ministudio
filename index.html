@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MiniStudio</title>
+  <meta name="theme-color" content="#111827">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MiniStudio">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ===== Layar masuk ===== -->
+  <section id="layarMasuk" class="layar" hidden>
+    <div class="masuk-kotak">
+      <img src="icons/icon-192.png" alt="" class="masuk-logo">
+      <h1>MiniStudio</h1>
+      <p class="redup">Masukkan kode akses untuk mulai.</p>
+      <form id="formMasuk" autocomplete="off">
+        <div id="grupUrl" hidden>
+          <label for="inputUrl">URL Web App Apps Script</label>
+          <input id="inputUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <label for="inputKode">Kode akses</label>
+        <input id="inputKode" type="password" inputmode="numeric" placeholder="••••••" required>
+        <button type="submit" class="tombol utama lebar" id="tombolMasuk">Masuk</button>
+        <p id="pesanMasuk" class="pesan-error" role="alert"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===== Layar album ===== -->
+  <section id="layarAlbum" class="layar" hidden>
+    <header class="atas">
+      <h1>Album</h1>
+      <div class="atas-aksi">
+        <button class="ikon" id="tombolMuatUlang" aria-label="Muat ulang" title="Muat ulang">
+          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+        </button>
+        <button class="ikon" id="tombolMenuApp" aria-label="Menu" title="Menu">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="cari">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="inputCari" type="search" placeholder="Cari album" autocomplete="off">
+    </div>
+
+    <main id="daftarAlbum" class="grid" aria-live="polite"></main>
+    <p id="kosong" class="kosong" hidden>Belum ada album.<br>Tekan <b>+ Album</b> untuk membuat yang pertama.</p>
+    <p id="tidakKetemu" class="kosong" hidden>Tidak ada album dengan nama itu.</p>
+
+    <button class="fab" id="tombolTambah">+ Album</button>
+  </section>
+
+  <!-- ===== Lembar menu bawah ===== -->
+  <div id="lembar" class="lembar-latar" hidden>
+    <div class="lembar" role="menu">
+      <p class="lembar-judul" id="lembarJudul"></p>
+      <div id="lembarIsi"></div>
+      <button class="lembar-item batal" data-tutup>Batal</button>
+    </div>
+  </div>
+
+  <!-- ===== Dialog ===== -->
+  <div id="dialog" class="dialog-latar" hidden>
+    <form class="dialog" id="formDialog" autocomplete="off">
+      <h2 id="dialogJudul"></h2>
+      <p id="dialogTeks" class="redup"></p>
+      <input id="dialogInput" type="text" maxlength="60" hidden>
+      <p id="dialogError" class="pesan-error" role="alert"></p>
+      <div class="dialog-tombol">
+        <button type="button" class="tombol" id="dialogBatal">Batal</button>
+        <button type="submit" class="tombol utama" id="dialogOk">OK</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="memuat" class="memuat" hidden><span></span></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
