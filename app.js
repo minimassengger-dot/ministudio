@@ -1,17 +1,25 @@
-/* MiniStudio — frontend (tahap 1: masuk + album) */
+/* MiniStudio — frontend (tahap 2: album + ambil foto/video + isi album) */
 (function () {
   'use strict';
 
-  const VERSI = '1.0.0';
-  const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url' };
+  const VERSI = '2.0.0';
+  const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
+  const POTONGAN_UNGGAH = 4 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
+  const SISI_FOTO = 2560;                    // sisi terpanjang foto setelah dikompres
+  const SISI_THUMB = 240;
 
   const $ = (id) => document.getElementById(id);
   const el = {
-    layarMasuk: $('layarMasuk'), layarAlbum: $('layarAlbum'),
+    layarMasuk: $('layarMasuk'), layarAlbum: $('layarAlbum'), layarIsi: $('layarIsi'),
     formMasuk: $('formMasuk'), grupUrl: $('grupUrl'), inputUrl: $('inputUrl'), inputKode: $('inputKode'),
     tombolMasuk: $('tombolMasuk'), pesanMasuk: $('pesanMasuk'),
     daftar: $('daftarAlbum'), kosong: $('kosong'), tidakKetemu: $('tidakKetemu'), inputCari: $('inputCari'),
     tombolTambah: $('tombolTambah'), tombolMuatUlang: $('tombolMuatUlang'), tombolMenuApp: $('tombolMenuApp'),
+    atasIsi: $('atasIsi'), atasPilih: $('atasPilih'), judulIsi: $('judulIsi'), jumlahPilih: $('jumlahPilih'),
+    daftarIsi: $('daftarIsi'), kosongIsi: $('kosongIsi'), tidakKetemuIsi: $('tidakKetemuIsi'), inputCariIsi: $('inputCariIsi'),
+    penampil: $('penampil'), penampilIsi: $('penampilIsi'), penampilNama: $('penampilNama'), penampilInfo: $('penampilInfo'),
+    panelUnggah: $('panelUnggah'), unggahJudul: $('unggahJudul'), unggahDaftar: $('unggahDaftar'), tombolTutupUnggah: $('tombolTutupUnggah'),
+    pilihFoto: $('pilihFoto'), pilihVideo: $('pilihVideo'), pilihGaleri: $('pilihGaleri'),
     lembar: $('lembar'), lembarJudul: $('lembarJudul'), lembarIsi: $('lembarIsi'),
     dialog: $('dialog'), formDialog: $('formDialog'), dialogJudul: $('dialogJudul'), dialogTeks: $('dialogTeks'),
     dialogInput: $('dialogInput'), dialogError: $('dialogError'), dialogBatal: $('dialogBatal'), dialogOk: $('dialogOk'),
@@ -19,8 +27,13 @@
   };
 
   let albums = [];
+  let albumAktif = null;      // album yang sedang dibuka
+  let isi = [];               // isi album yang sedang dibuka
+  let modePilih = false;
+  const dipilih = new Set();
+  let indexLihat = -1;
 
-  /* ---------------- API ---------------- */
+  /* ================================ API ================================ */
 
   function apiUrl() {
     const dariConfig = (window.MINISTUDIO_CONFIG && window.MINISTUDIO_CONFIG.API_URL || '').trim();
@@ -33,11 +46,12 @@
     el.memuat.hidden = jumlahMemuat === 0;
   }
 
-  async function api(aksi, data, kodeKhusus) {
+  async function api(aksi, data, opsi) {
+    opsi = opsi || {};
     const url = apiUrl();
     if (!url) throw new Error('URL server belum diisi.');
-    const body = Object.assign({ aksi: aksi, kode: kodeKhusus || localStorage.getItem(KUNCI.kode) || '' }, data || {});
-    tandaMemuat(true);
+    const body = Object.assign({ aksi: aksi, kode: opsi.kode || localStorage.getItem(KUNCI.kode) || '' }, data || {});
+    if (!opsi.diam) tandaMemuat(true);
     try {
       let res;
       try {
@@ -66,14 +80,16 @@
       }
       return hasil.data;
     } finally {
-      tandaMemuat(false);
+      if (!opsi.diam) tandaMemuat(false);
     }
   }
 
-  /* ---------------- Masuk ---------------- */
+  /* ================================ Masuk ================================ */
 
   function tampilkanMasuk(pesan) {
     el.layarAlbum.hidden = true;
+    el.layarIsi.hidden = true;
+    el.penampil.hidden = true;
     el.layarMasuk.hidden = false;
     const butuhUrl = !(window.MINISTUDIO_CONFIG && window.MINISTUDIO_CONFIG.API_URL);
     el.grupUrl.hidden = !butuhUrl;
@@ -100,7 +116,7 @@
     el.tombolMasuk.disabled = true;
     el.tombolMasuk.textContent = 'Memeriksa…';
     try {
-      const info = await api('ping', null, kode);
+      const info = await api('ping', null, { kode: kode });
       localStorage.setItem(KUNCI.kode, kode);
       if (info && info.folderUrl) localStorage.setItem(KUNCI.folder, info.folderUrl);
       tampilkanAlbum();
@@ -119,18 +135,18 @@
     tampilkanMasuk();
   }
 
-  /* ---------------- Album ---------------- */
+  /* ============================ Daftar album ============================ */
 
   function tampilkanAlbum() {
     el.layarMasuk.hidden = true;
+    el.layarIsi.hidden = true;
+    el.penampil.hidden = true;
     el.layarAlbum.hidden = false;
+    albumAktif = null;
+    keluarModePilih();
     const cache = bacaCache();
-    if (cache) {
-      albums = cache;
-      gambarAlbum();
-    } else {
-      gambarKerangka();
-    }
+    if (cache && !albums.length) albums = cache;
+    if (albums.length) gambarAlbum(); else gambarKerangka(el.daftar, 'album', 4);
     muatAlbum();
   }
 
@@ -138,32 +154,41 @@
     try { return JSON.parse(localStorage.getItem(KUNCI.album) || 'null'); } catch (e) { return null; }
   }
   function simpanCache() {
-    localStorage.setItem(KUNCI.album, JSON.stringify(albums));
+    try { localStorage.setItem(KUNCI.album, JSON.stringify(albums)); } catch (e) { /* penuh: abaikan */ }
   }
 
   async function muatAlbum() {
     try {
       albums = await api('daftarAlbum');
       simpanCache();
-      gambarAlbum();
+      if (!el.layarAlbum.hidden) gambarAlbum();
     } catch (e) {
       tanganiError(e);
-      if (!albums.length) gambarAlbum();
+      if (!albums.length && !el.layarAlbum.hidden) gambarAlbum();
     }
   }
 
-  function gambarKerangka() {
-    el.kosong.hidden = el.tidakKetemu.hidden = true;
-    el.daftar.innerHTML = '';
-    for (let i = 0; i < 4; i++) {
+  function gambarKerangka(wadah, jenis, n) {
+    if (wadah === el.daftar) el.kosong.hidden = el.tidakKetemu.hidden = true;
+    else el.kosongIsi.hidden = el.tidakKetemuIsi.hidden = true;
+    wadah.innerHTML = '';
+    for (let i = 0; i < n; i++) {
       const d = document.createElement('div');
-      d.className = 'album kerangka';
-      d.innerHTML = '<div class="album-sampul"></div><div class="album-info"><div class="album-nama">.</div><div class="album-jumlah">.</div></div>';
-      el.daftar.appendChild(d);
+      if (jenis === 'album') {
+        d.className = 'album kerangka';
+        d.innerHTML = '<div class="album-sampul"></div><div class="album-info"><div class="album-nama">.</div><div class="album-jumlah">.</div></div>';
+      } else {
+        d.className = 'isi kerangka';
+      }
+      wadah.appendChild(d);
     }
   }
 
   const SVG_ALBUM = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>';
+  const SVG_VIDEO = '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>';
+  const SVG_FILE = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>';
+  const SVG_PUTAR = '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>';
+  const SVG_CENTANG = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
   const SVG_TITIK = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>';
 
   function gambarAlbum() {
@@ -184,7 +209,6 @@
         const img = document.createElement('img');
         img.loading = 'lazy';
         img.alt = '';
-        img.referrerPolicy = 'no-referrer';
         img.src = a.sampul;
         img.addEventListener('error', () => { sampul.innerHTML = SVG_ALBUM; });
         sampul.appendChild(img);
@@ -215,27 +239,24 @@
     });
   }
 
-  function bukaAlbum(a) {
-    // Tahap 2 akan membuka isi album di sini.
-    toast('Isi album "' + a.nama + '" hadir di tahap 2.');
-  }
-
   function menuAlbum(a) {
     bukaLembar(a.nama, [
       { teks: 'Ganti nama', aksi: () => gantiNama(a) },
       { teks: 'Buka folder di Drive', aksi: () => window.open('https://drive.google.com/drive/folders/' + encodeURIComponent(a.folderId), '_blank', 'noopener') },
-      { teks: 'Hapus album', bahaya: true, aksi: () => hapus(a) }
+      { teks: 'Hapus album', bahaya: true, aksi: () => hapusAlbum(a) }
     ]);
   }
 
-  async function tambah() {
-    const nama = await minta({ judul: 'Album baru', input: '', placeholder: 'Nama album', ok: 'Buat' }, async (n) => {
-      const baru = await api('tambahAlbum', { nama: n });
+  async function tambahAlbum() {
+    let baru = null;
+    await minta({ judul: 'Album baru', input: '', placeholder: 'Nama album', ok: 'Buat' }, async (n) => {
+      baru = await api('tambahAlbum', { nama: n });
       albums.unshift(baru);
       simpanCache();
-      gambarAlbum();
+      if (!el.layarAlbum.hidden) gambarAlbum();
     });
-    if (nama) toast('Album "' + nama + '" dibuat.');
+    if (baru) toast('Album "' + baru.nama + '" dibuat.');
+    return baru;
   }
 
   async function gantiNama(a) {
@@ -245,11 +266,12 @@
       a.nama = hasil.nama;
       simpanCache();
       gambarAlbum();
+      if (albumAktif && albumAktif.id === a.id) el.judulIsi.textContent = a.nama;
     });
     if (nama) toast('Nama album diganti.');
   }
 
-  async function hapus(a) {
+  async function hapusAlbum(a) {
     const ya = await minta({
       judul: 'Hapus album?',
       teks: '"' + a.nama + '"' + (a.jumlah ? ' beserta ' + a.jumlah + ' item di dalamnya' : '') +
@@ -262,20 +284,730 @@
       simpanCache();
       gambarAlbum();
     });
-    if (ya) toast('Album dipindah ke Trash.');
+    if (ya) {
+      toast('Album dipindah ke Trash.');
+      if (albumAktif && albumAktif.id === a.id) history.back();
+    }
   }
 
-  /* ---------------- Menu aplikasi ---------------- */
+  /* ============================== Isi album ============================== */
+
+  function bukaAlbum(a) {
+    history.pushState({ layar: 'isi', albumId: a.id }, '');
+    tampilkanIsi(a);
+  }
+
+  function tampilkanIsi(a) {
+    const ganti = !albumAktif || albumAktif.id !== a.id;
+    albumAktif = a;
+    el.layarAlbum.hidden = true;
+    el.penampil.hidden = true;
+    el.layarIsi.hidden = false;
+    el.judulIsi.textContent = a.nama;
+    if (ganti) {
+      isi = [];
+      el.inputCariIsi.value = '';
+      keluarModePilih();
+      window.scrollTo(0, 0);
+      gambarKerangka(el.daftarIsi, 'isi', Math.min(a.jumlah || 6, 12));
+      muatIsi();
+    } else {
+      gambarIsi();
+    }
+  }
+
+  async function muatIsi() {
+    const a = albumAktif;
+    if (!a) return;
+    try {
+      const data = await api('daftarIsi', { albumId: a.id });
+      if (albumAktif !== a) return;
+      isi = data;
+      a.jumlah = isi.length;
+      simpanCache();
+      gambarIsi();
+    } catch (e) {
+      tanganiError(e);
+      if (albumAktif === a) gambarIsi();
+    }
+  }
+
+  function isiTampil() {
+    const q = el.inputCariIsi.value.trim().toLowerCase();
+    return q ? isi.filter((i) => i.nama.toLowerCase().includes(q)) : isi;
+  }
+
+  function gambarIsi() {
+    const tampil = isiTampil();
+    el.daftarIsi.innerHTML = '';
+    el.kosongIsi.hidden = isi.length > 0;
+    el.tidakKetemuIsi.hidden = !(isi.length > 0 && tampil.length === 0);
+    el.layarIsi.classList.toggle('mode-pilih', modePilih);
+
+    tampil.forEach((item) => {
+      const kotak = document.createElement('div');
+      kotak.className = 'isi' + (dipilih.has(item.id) ? ' dipilih' : '');
+      kotak.dataset.id = item.id;
+      if (item.thumb) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = item.thumb;
+        kotak.appendChild(img);
+      } else {
+        kotak.innerHTML = item.jenis === 'video' ? SVG_VIDEO : item.jenis === 'foto' ? SVG_ALBUM : SVG_FILE;
+        const nm = document.createElement('div');
+        nm.className = 'nama-file';
+        nm.textContent = item.nama;
+        kotak.appendChild(nm);
+      }
+      if (item.jenis === 'video') {
+        const l = document.createElement('div');
+        l.className = 'lencana';
+        l.innerHTML = SVG_PUTAR + '<span>Video</span>';
+        kotak.appendChild(l);
+      }
+      const c = document.createElement('div');
+      c.className = 'centang';
+      c.innerHTML = SVG_CENTANG;
+      kotak.appendChild(c);
+
+      kotak.addEventListener('click', () => {
+        if (modePilih) togglePilih(item.id);
+        else bukaPenampil(item.id);
+      });
+      tekanLama(kotak, () => {
+        if (!modePilih) masukModePilih();
+        togglePilih(item.id, true);
+      });
+      el.daftarIsi.appendChild(kotak);
+    });
+  }
+
+  function menuIsiAlbum() {
+    if (!albumAktif) return;
+    const a = albumAktif;
+    bukaLembar(a.nama, [
+      { teks: 'Pilih beberapa item', aksi: () => { if (isi.length) masukModePilih(); } },
+      { teks: 'Ganti nama album', aksi: () => gantiNama(a) },
+      { teks: 'Buka folder di Drive', aksi: () => window.open('https://drive.google.com/drive/folders/' + encodeURIComponent(a.folderId), '_blank', 'noopener') },
+      { teks: 'Hapus album', bahaya: true, aksi: () => hapusAlbum(a) }
+    ]);
+  }
+
+  /* ----- mode pilih ----- */
+
+  function masukModePilih() {
+    modePilih = true;
+    dipilih.clear();
+    el.atasIsi.hidden = true;
+    el.atasPilih.hidden = false;
+    perbaruiPilih();
+  }
+  function keluarModePilih() {
+    modePilih = false;
+    dipilih.clear();
+    el.atasIsi.hidden = false;
+    el.atasPilih.hidden = true;
+    el.layarIsi.classList.remove('mode-pilih');
+    $$('.isi.dipilih').forEach((k) => k.classList.remove('dipilih'));
+  }
+  function togglePilih(id, paksaPilih) {
+    if (dipilih.has(id) && !paksaPilih) dipilih.delete(id); else dipilih.add(id);
+    perbaruiPilih();
+  }
+  function perbaruiPilih() {
+    el.jumlahPilih.textContent = dipilih.size + ' dipilih';
+    el.layarIsi.classList.toggle('mode-pilih', modePilih);
+    $$('#daftarIsi .isi').forEach((k) => k.classList.toggle('dipilih', dipilih.has(k.dataset.id)));
+  }
+  function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+
+  $('tombolBatalPilih').addEventListener('click', keluarModePilih);
+  $('tombolPilihSemua').addEventListener('click', () => {
+    const tampil = isiTampil();
+    if (dipilih.size === tampil.length) dipilih.clear(); else tampil.forEach((i) => dipilih.add(i.id));
+    perbaruiPilih();
+  });
+  $('tombolHapusPilih').addEventListener('click', () => {
+    if (!dipilih.size) return toast('Pilih item dulu.');
+    hapusItem(Array.from(dipilih));
+  });
+  $('tombolPindahPilih').addEventListener('click', () => {
+    if (!dipilih.size) return toast('Pilih item dulu.');
+    pindahAtauSalin(Array.from(dipilih));
+  });
+
+  /* ----- hapus / pindah / salin ----- */
+
+  async function hapusItem(ids) {
+    const satu = ids.length === 1 ? isi.find((i) => i.id === ids[0]) : null;
+    const ya = await minta({
+      judul: ids.length === 1 ? 'Hapus item ini?' : 'Hapus ' + ids.length + ' item?',
+      teks: (satu ? '"' + satu.nama + '" a' : 'A') + 'kan dipindah ke Trash Google Drive. Masih bisa dikembalikan dari Trash dalam 30 hari.',
+      ok: 'Hapus',
+      bahaya: true
+    }, async () => {
+      await api('hapusIsi', { ids: ids });
+    });
+    if (!ya) return;
+    buangDariIsi(ids);
+    toast(ids.length === 1 ? 'Item dipindah ke Trash.' : ids.length + ' item dipindah ke Trash.');
+  }
+
+  function buangDariIsi(ids) {
+    const s = new Set(ids);
+    isi = isi.filter((i) => !s.has(i.id));
+    if (albumAktif) {
+      albumAktif.jumlah = isi.length;
+      albumAktif.sampul = (isi.find((i) => i.thumb) || {}).thumb || '';
+      simpanCache();
+    }
+    keluarModePilih();
+    if (!el.penampil.hidden) {
+      if (!isi.length) { history.back(); }
+      else { indexLihat = Math.min(indexLihat, isi.length - 1); tampilkanItem(); }
+    }
+    gambarIsi();
+  }
+
+  function pindahAtauSalin(ids) {
+    const lain = albums.filter((a) => !albumAktif || a.id !== albumAktif.id);
+    const label = ids.length === 1 ? 'item ini' : ids.length + ' item';
+    bukaLembar('Pindah atau salin ' + label, [
+      { teks: 'Pindahkan ke album lain', aksi: () => pilihTujuan('pindah', ids, lain) },
+      { teks: 'Salin ke album lain', aksi: () => pilihTujuan('salin', ids, lain) }
+    ]);
+  }
+
+  function pilihTujuan(mode, ids, lain) {
+    const item = lain.map((a) => ({ teks: a.nama, aksi: () => jalankanPindahSalin(mode, ids, a) }));
+    item.push({
+      teks: '+ Album baru…',
+      aksi: async () => {
+        const baru = await tambahAlbum();
+        if (baru) jalankanPindahSalin(mode, ids, baru);
+      }
+    });
+    bukaLembar((mode === 'pindah' ? 'Pindahkan' : 'Salin') + ' ke album', item);
+  }
+
+  async function jalankanPindahSalin(mode, ids, tujuan) {
+    toast(mode === 'pindah' ? 'Memindahkan…' : 'Menyalin…');
+    try {
+      if (mode === 'pindah') {
+        await api('pindahIsi', { ids: ids, keAlbumId: tujuan.id });
+        const pindahan = isi.filter((i) => ids.includes(i.id));
+        tujuan.jumlah = (tujuan.jumlah || 0) + pindahan.length;
+        const t = pindahan.find((i) => i.thumb);
+        if (t) tujuan.sampul = t.thumb;
+        buangDariIsi(ids);
+        toast(ids.length + ' item dipindah ke "' + tujuan.nama + '".');
+      } else {
+        const hasil = await api('salinIsi', { ids: ids, keAlbumId: tujuan.id });
+        tujuan.jumlah = (tujuan.jumlah || 0) + hasil.items.length;
+        const t = hasil.items.find((i) => i.thumb);
+        if (t) tujuan.sampul = t.thumb;
+        simpanCache();
+        keluarModePilih();
+        gambarIsi();
+        toast(ids.length + ' item disalin ke "' + tujuan.nama + '".');
+      }
+    } catch (e) {
+      tanganiError(e);
+    }
+  }
+
+  /* ============================== Penampil ============================== */
+
+  const cacheFile = new Map(); // id -> { blob, url }
+  const BATAS_CACHE = 12;
+  let tokenLihat = 0;
+
+  function bukaPenampil(id) {
+    indexLihat = isi.findIndex((i) => i.id === id);
+    if (indexLihat < 0) return;
+    history.pushState({ layar: 'lihat', albumId: albumAktif.id }, '');
+    el.penampil.hidden = false;
+    tampilkanItem();
+  }
+
+  function tutupPenampilTampilan() {
+    tokenLihat++;
+    const v = el.penampilIsi.querySelector('video');
+    if (v) v.pause();
+    el.penampilIsi.innerHTML = '';
+    el.penampil.hidden = true;
+  }
+
+  async function tampilkanItem() {
+    const item = isi[indexLihat];
+    if (!item) return;
+    const token = ++tokenLihat;
+    el.penampilNama.textContent = item.nama;
+    el.penampilInfo.textContent = [formatTanggal(item.dibuat), formatUkuran(item.ukuran)].filter(Boolean).join(' · ');
+    $('tombolSebelum').hidden = indexLihat <= 0;
+    $('tombolSesudah').hidden = indexLihat >= isi.length - 1;
+
+    const v = el.penampilIsi.querySelector('video');
+    if (v) v.pause();
+    el.penampilIsi.innerHTML = '';
+
+    if (item.jenis !== 'foto' && item.jenis !== 'video') {
+      const box = document.createElement('div');
+      box.className = 'muat-file';
+      box.innerHTML = SVG_FILE;
+      const p = document.createElement('p');
+      p.textContent = 'File ini belum bisa ditampilkan di sini. Tekan Simpan untuk mengunduh.';
+      box.appendChild(p);
+      el.penampilIsi.appendChild(box);
+      return;
+    }
+
+    // Tampilkan thumbnail dulu selagi file asli diambil.
+    const muat = document.createElement('div');
+    muat.className = 'muat-file';
+    if (item.thumb && item.jenis === 'foto') {
+      const t = document.createElement('img');
+      t.src = item.thumb;
+      t.style.filter = 'blur(2px)';
+      t.style.width = '100%';
+      el.penampilIsi.appendChild(t);
+    } else {
+      muat.innerHTML = '<p>Membuka ' + (item.jenis === 'video' ? 'video' : 'foto') + '…</p><div class="bar"><span></span></div>';
+      el.penampilIsi.appendChild(muat);
+    }
+
+    try {
+      const f = await ambilFile(item, (p) => {
+        const bar = muat.querySelector('.bar span');
+        if (bar) bar.style.width = Math.round(p * 100) + '%';
+      }, token);
+      if (token !== tokenLihat) return;
+      el.penampilIsi.innerHTML = '';
+      if (item.jenis === 'video') {
+        const vid = document.createElement('video');
+        vid.src = f.url;
+        vid.controls = true;
+        vid.playsInline = true;
+        vid.autoplay = true;
+        el.penampilIsi.appendChild(vid);
+      } else {
+        const img = document.createElement('img');
+        img.src = f.url;
+        img.alt = item.nama;
+        el.penampilIsi.appendChild(img);
+      }
+    } catch (e) {
+      if (token !== tokenLihat || e.dibatalkan) return;
+      el.penampilIsi.innerHTML = '';
+      const box = document.createElement('div');
+      box.className = 'muat-file';
+      const p = document.createElement('p');
+      p.textContent = e.message;
+      box.appendChild(p);
+      el.penampilIsi.appendChild(box);
+      if (e.kodeSalah) tanganiError(e);
+    }
+  }
+
+  /** Ambil file utuh dari Drive (bertahap), simpan di memori sementara. */
+  async function ambilFile(item, onProgres, token) {
+    const ada = cacheFile.get(item.id);
+    if (ada) {
+      cacheFile.delete(item.id); cacheFile.set(item.id, ada); // segarkan urutan
+      return ada;
+    }
+    const bagian = [];
+    let mulai = 0;
+    let total = item.ukuran || 0;
+    for (;;) {
+      if (token !== undefined && token !== tokenLihat) { const e = new Error('dibatalkan'); e.dibatalkan = true; throw e; }
+      const r = await api('ambilPotongan', { id: item.id, mulai: mulai }, { diam: mulai > 0 });
+      total = r.total || total;
+      if (r.data) {
+        const b = base64KeBytes(r.data);
+        bagian.push(b);
+        mulai += b.length;
+      }
+      if (onProgres && total) onProgres(Math.min(1, mulai / total));
+      if (r.selesai || !r.data) break;
+    }
+    const blob = new Blob(bagian, { type: item.mime || 'application/octet-stream' });
+    const f = { blob: blob, url: URL.createObjectURL(blob) };
+    cacheFile.set(item.id, f);
+    while (cacheFile.size > BATAS_CACHE) {
+      const kunciLama = cacheFile.keys().next().value;
+      URL.revokeObjectURL(cacheFile.get(kunciLama).url);
+      cacheFile.delete(kunciLama);
+    }
+    return f;
+  }
+
+  function geserPenampil(arah) {
+    const baru = indexLihat + arah;
+    if (baru < 0 || baru >= isi.length) return;
+    indexLihat = baru;
+    tampilkanItem();
+  }
+
+  $('tombolTutupPenampil').addEventListener('click', () => history.back());
+  $('tombolSebelum').addEventListener('click', () => geserPenampil(-1));
+  $('tombolSesudah').addEventListener('click', () => geserPenampil(1));
+  $('tombolHapusSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) hapusItem([it.id]); });
+  $('tombolPindahSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) pindahAtauSalin([it.id]); });
+  $('tombolUnduh').addEventListener('click', async () => {
+    const it = isi[indexLihat];
+    if (!it) return;
+    try {
+      toast('Menyiapkan file…');
+      const f = await ambilFile(it);
+      const a = document.createElement('a');
+      a.href = f.url;
+      a.download = it.nama;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast('File disimpan ke folder Download.');
+    } catch (e) {
+      tanganiError(e);
+    }
+  });
+
+  // Geser kiri/kanan di HP
+  (function () {
+    let x0 = null, y0 = null;
+    el.penampilIsi.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) { x0 = null; return; }
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+    }, { passive: true });
+    el.penampilIsi.addEventListener('touchend', (e) => {
+      if (x0 === null) return;
+      const dx = e.changedTouches[0].clientX - x0;
+      const dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (e.target.tagName === 'VIDEO' && Math.abs(dy) > 10) return;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) geserPenampil(dx < 0 ? 1 : -1);
+    });
+  })();
+
+  /* ============================== Unggah ============================== */
+
+  function menuTambahIsi() {
+    bukaLembar('Tambah ke "' + albumAktif.nama + '"', [
+      { teks: '📷  Ambil foto', aksi: () => el.pilihFoto.click() },
+      { teks: '🎥  Rekam video', aksi: () => el.pilihVideo.click() },
+      { teks: '🖼️  Pilih dari galeri', aksi: () => el.pilihGaleri.click() }
+    ]);
+  }
+
+  [el.pilihFoto, el.pilihVideo, el.pilihGaleri].forEach((input) => {
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files || []);
+      const dariKamera = input !== el.pilihGaleri;
+      input.value = '';
+      if (files.length && albumAktif) antreUnggah(files, albumAktif, dariKamera);
+    });
+  });
+
+  const antrian = [];
+  let sedangUnggah = false;
+  let jumlahSelesai = 0, jumlahGagal = 0;
+
+  function antreUnggah(files, album, dariKamera) {
+    files.forEach((file) => {
+      const baris = buatBarisUnggah(file);
+      antrian.push({ file: file, album: album, dariKamera: dariKamera, baris: baris });
+    });
+    el.panelUnggah.hidden = false;
+    el.tombolTutupUnggah.hidden = true;
+    perbaruiJudulUnggah();
+    if (!sedangUnggah) prosesAntrian();
+  }
+
+  function buatBarisUnggah(file) {
+    const b = document.createElement('div');
+    b.className = 'unggah-baris';
+    const ikon = document.createElement('div');
+    ikon.className = 'unggah-ikon';
+    const teks = document.createElement('div');
+    teks.className = 'unggah-teks';
+    const n = document.createElement('div');
+    n.className = 'n';
+    n.textContent = file.name || 'file';
+    const s = document.createElement('div');
+    s.className = 's';
+    s.textContent = 'Menunggu…';
+    const bar = document.createElement('div');
+    bar.className = 'unggah-bar';
+    bar.innerHTML = '<span></span>';
+    teks.append(n, s, bar);
+    b.append(ikon, teks);
+    el.unggahDaftar.appendChild(b);
+    return {
+      el: b,
+      status: (t, gagal) => { s.textContent = t; s.classList.toggle('gagal', !!gagal); },
+      progres: (p) => { bar.firstChild.style.width = Math.round(p * 100) + '%'; },
+      thumb: (src) => { const img = document.createElement('img'); img.src = src; img.alt = ''; ikon.replaceWith(img); },
+      nama: (t) => { n.textContent = t; }
+    };
+  }
+
+  function perbaruiJudulUnggah() {
+    const total = jumlahSelesai + jumlahGagal + antrian.length + (sedangUnggah ? 1 : 0);
+    if (sedangUnggah || antrian.length) {
+      el.unggahJudul.textContent = 'Mengunggah ' + Math.min(total, jumlahSelesai + jumlahGagal + 1) + ' dari ' + total + '…';
+    } else {
+      el.unggahJudul.textContent = jumlahGagal
+        ? jumlahSelesai + ' berhasil, ' + jumlahGagal + ' gagal'
+        : jumlahSelesai + ' file berhasil diunggah';
+    }
+  }
+
+  async function prosesAntrian() {
+    sedangUnggah = true;
+    while (antrian.length) {
+      const tugas = antrian.shift();
+      perbaruiJudulUnggah();
+      try {
+        await unggahSatu(tugas);
+        jumlahSelesai++;
+      } catch (e) {
+        jumlahGagal++;
+        tugas.baris.status(e.message || 'Gagal', true);
+        if (e.kodeSalah) { tanganiError(e); antrian.length = 0; }
+      }
+    }
+    sedangUnggah = false;
+    perbaruiJudulUnggah();
+    el.tombolTutupUnggah.hidden = false;
+    if (!jumlahGagal) {
+      setTimeout(() => { if (!sedangUnggah) tutupPanelUnggah(); }, 3000);
+    }
+  }
+
+  function tutupPanelUnggah() {
+    el.panelUnggah.hidden = true;
+    el.unggahDaftar.innerHTML = '';
+    jumlahSelesai = jumlahGagal = 0;
+  }
+  el.tombolTutupUnggah.addEventListener('click', tutupPanelUnggah);
+
+  async function unggahSatu(tugas) {
+    const b = tugas.baris;
+    b.status('Menyiapkan…');
+    const siap = await siapkanFile(tugas.file, tugas.dariKamera);
+    if (siap.thumb) b.thumb(siap.thumb);
+    b.nama(siap.nama);
+
+    const blob = siap.blob;
+    const total = blob.size;
+    b.status('Mengunggah 0%');
+    const mulaiRes = await api('mulaiUnggah', {
+      albumId: tugas.album.id, nama: siap.nama, mime: siap.mime, ukuran: total
+    }, { diam: true });
+
+    let mulai = 0;
+    let hasil = null;
+    while (mulai < total) {
+      const potong = blob.slice(mulai, Math.min(total, mulai + POTONGAN_UNGGAH));
+      const data = await blobKeBase64(potong);
+      const terakhir = mulai + potong.size >= total;
+      const kirim = {
+        sesi: mulaiRes.sesi, data: data, mulai: mulai, total: total, mime: siap.mime,
+        albumId: tugas.album.id, nama: siap.nama
+      };
+      if (terakhir) kirim.thumb = siap.thumb || '';
+      hasil = await cobaUlang(() => api('kirimPotongan', kirim, { diam: true }), 3);
+      mulai += potong.size;
+      b.progres(mulai / total);
+      b.status(terakhir ? 'Menyimpan…' : 'Mengunggah ' + Math.round(mulai / total * 100) + '%');
+    }
+    if (!hasil || !hasil.selesai) throw new Error('Unggahan belum selesai di Drive. Coba lagi.');
+    b.status('Selesai · ' + formatUkuran(total));
+    b.progres(1);
+
+    const item = hasil.item;
+    const album = albums.find((a) => a.id === tugas.album.id) || tugas.album;
+    album.jumlah = (album.jumlah || 0) + 1;
+    if (item.thumb) album.sampul = item.thumb;
+    simpanCache();
+    cacheFile.set(item.id, { blob: blob, url: URL.createObjectURL(blob) });
+    if (albumAktif && albumAktif.id === item.albumId) {
+      isi.unshift(item);
+      gambarIsi();
+    }
+  }
+
+  async function cobaUlang(fn, kali) {
+    let errTerakhir;
+    for (let i = 0; i < kali; i++) {
+      try { return await fn(); } catch (e) {
+        errTerakhir = e;
+        if (e.kodeSalah) throw e;
+        await tidur(1500 * (i + 1));
+      }
+    }
+    throw errTerakhir;
+  }
+
+  /** Kompres foto (jika perlu), buat thumbnail, dan beri nama file. */
+  async function siapkanFile(file, dariKamera) {
+    const mime = file.type || tebakMime(file.name);
+    const jenis = mime.indexOf('image/') === 0 ? 'foto' : mime.indexOf('video/') === 0 ? 'video' : 'file';
+    let blob = file;
+    let outMime = mime;
+    let nama = file.name || '';
+    let thumb = '';
+
+    if (jenis === 'foto') {
+      const img = await muatGambar(file).catch(() => null);
+      if (img) {
+        thumb = gambarKeJpeg(img, SISI_THUMB, 0.7);
+        const hemat = localStorage.getItem(KUNCI.kualitas) !== 'asli';
+        const besar = Math.max(img.naturalWidth, img.naturalHeight);
+        if (hemat && /^image\/(jpeg|png|webp|heic|heif)$/.test(mime) && (besar > SISI_FOTO || file.size > 1.5 * 1024 * 1024)) {
+          const kecil = await kanvasKeBlob(gambarKeKanvas(img, SISI_FOTO), 'image/jpeg', 0.88);
+          if (kecil && kecil.size < file.size) {
+            blob = kecil;
+            outMime = 'image/jpeg';
+            nama = gantiEkstensi(nama, 'jpg');
+          }
+        }
+        URL.revokeObjectURL(img.src);
+      }
+    } else if (jenis === 'video') {
+      thumb = await thumbVideo(file).catch(() => '');
+    }
+
+    if (dariKamera || !nama || /^(image|video|photo|IMG|VID)?[-_ ]?\d*\.(jpe?g|png|mp4|webm|3gp|mov)$/i.test(nama) && nama.length < 12) {
+      const ext = (nama.split('.').pop() || '').toLowerCase();
+      nama = (jenis === 'video' ? 'Video ' : jenis === 'foto' ? 'Foto ' : 'File ') + capWaktu() + '.' + (ext && ext.length <= 4 && nama.includes('.') ? ext : ekstensiDariMime(outMime));
+    }
+    return { blob: blob, mime: outMime || 'application/octet-stream', nama: nama, thumb: thumb };
+  }
+
+  function muatGambar(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => { URL.revokeObjectURL(img.src); reject(new Error('gambar tidak terbaca')); };
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  function gambarKeKanvas(sumber, sisiMaks) {
+    const w0 = sumber.naturalWidth || sumber.videoWidth;
+    const h0 = sumber.naturalHeight || sumber.videoHeight;
+    const skala = Math.min(1, sisiMaks / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w0 * skala));
+    c.height = Math.max(1, Math.round(h0 * skala));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(sumber, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  function gambarKeJpeg(sumber, sisiMaks, mutu) {
+    try { return gambarKeKanvas(sumber, sisiMaks).toDataURL('image/jpeg', mutu); } catch (e) { return ''; }
+  }
+
+  function kanvasKeBlob(c, mime, mutu) {
+    return new Promise((resolve) => c.toBlob(resolve, mime, mutu));
+  }
+
+  function thumbVideo(file) {
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      const url = URL.createObjectURL(file);
+      let beres = false;
+      const selesai = (hasil) => {
+        if (beres) return;
+        beres = true;
+        URL.revokeObjectURL(url);
+        v.removeAttribute('src');
+        v.load();
+        resolve(hasil);
+      };
+      setTimeout(() => selesai(''), 8000);
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.addEventListener('loadeddata', () => {
+        const t = Math.min(1, (v.duration || 0) / 3);
+        if (t > 0.05) v.currentTime = t; else selesai(gambarKeJpeg(v, SISI_THUMB, 0.7));
+      });
+      v.addEventListener('seeked', () => selesai(gambarKeJpeg(v, SISI_THUMB, 0.7)));
+      v.addEventListener('error', () => selesai(''));
+      v.src = url;
+    });
+  }
+
+  function blobKeBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(',')[1] || '');
+      r.onerror = () => reject(new Error('File tidak bisa dibaca.'));
+      r.readAsDataURL(blob);
+    });
+  }
+
+  function base64KeBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function tebakMime(nama) {
+    const ext = String(nama || '').split('.').pop().toLowerCase();
+    return ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic',
+      mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', pdf: 'application/pdf' })[ext] || 'application/octet-stream';
+  }
+  function ekstensiDariMime(mime) {
+    return ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic',
+      'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp', 'application/pdf': 'pdf' })[mime] || 'bin';
+  }
+  function gantiEkstensi(nama, ext) {
+    if (!nama) return nama;
+    return nama.replace(/\.[^.]+$/, '') + '.' + ext;
+  }
+
+  let urutWaktu = 0, waktuTerakhir = '';
+  function capWaktu() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    let s = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + '.' + p(d.getMinutes()) + '.' + p(d.getSeconds());
+    if (s === waktuTerakhir) s += ' (' + (++urutWaktu) + ')'; else { waktuTerakhir = s; urutWaktu = 0; }
+    return s;
+  }
+
+  window.addEventListener('beforeunload', (e) => {
+    if (sedangUnggah || antrian.length) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  /* ============================ Menu aplikasi ============================ */
 
   function menuAplikasi() {
     const item = [];
     const folderUrl = localStorage.getItem(KUNCI.folder);
+    const asli = localStorage.getItem(KUNCI.kualitas) === 'asli';
+    item.push({
+      teks: 'Kualitas foto: ' + (asli ? 'Asli (file besar)' : 'Hemat (dikompres)'),
+      sub: 'Ketuk untuk mengganti ke ' + (asli ? 'Hemat' : 'Asli'),
+      aksi: () => {
+        localStorage.setItem(KUNCI.kualitas, asli ? 'hemat' : 'asli');
+        toast('Kualitas foto: ' + (asli ? 'Hemat' : 'Asli'));
+      }
+    });
     if (folderUrl) item.push({ teks: 'Buka folder MiniStudio di Drive', aksi: () => window.open(folderUrl, '_blank', 'noopener') });
     item.push({ teks: 'Keluar (minta kode lagi)', bahaya: true, aksi: keluar });
     bukaLembar('MiniStudio versi ' + VERSI, item);
   }
 
-  /* ---------------- Lembar bawah ---------------- */
+  /* ============================ Lembar bawah ============================ */
 
   function bukaLembar(judul, item) {
     el.lembarJudul.textContent = judul;
@@ -283,7 +1015,18 @@
     item.forEach((it) => {
       const b = document.createElement('button');
       b.className = 'lembar-item' + (it.bahaya ? ' bahaya' : '');
-      b.textContent = it.teks;
+      if (it.sub) {
+        const wrap = document.createElement('div');
+        const t = document.createElement('div');
+        t.textContent = it.teks;
+        const s = document.createElement('div');
+        s.className = 'redup';
+        s.textContent = it.sub;
+        wrap.append(t, s);
+        b.appendChild(wrap);
+      } else {
+        b.textContent = it.teks;
+      }
       b.addEventListener('click', () => { tutupLembar(); it.aksi(); });
       el.lembarIsi.appendChild(b);
     });
@@ -294,7 +1037,7 @@
     if (ev.target === el.lembar || ev.target.hasAttribute('data-tutup')) tutupLembar();
   });
 
-  /* ---------------- Dialog ---------------- */
+  /* =============================== Dialog =============================== */
 
   /**
    * Tampilkan dialog. `kerja(nilai)` dijalankan saat OK; jika gagal, pesan error
@@ -346,7 +1089,7 @@
     });
   }
 
-  /* ---------------- Util ---------------- */
+  /* ================================ Util ================================ */
 
   let timerToast;
   function toast(teks, error) {
@@ -368,33 +1111,80 @@
 
   function tekanLama(elemen, fn) {
     let t;
-    const mulai = () => { t = setTimeout(() => { t = null; if (navigator.vibrate) navigator.vibrate(15); fn(); }, 550); };
-    const batal = () => { if (t) clearTimeout(t); };
+    const mulai = () => { t = setTimeout(() => { t = null; elemen.dataset.tekanLama = '1'; if (navigator.vibrate) navigator.vibrate(15); fn(); }, 550); };
+    const batal = () => { if (t) clearTimeout(t); t = null; };
     elemen.addEventListener('touchstart', mulai, { passive: true });
     elemen.addEventListener('touchend', batal);
     elemen.addEventListener('touchmove', batal, { passive: true });
-    elemen.addEventListener('contextmenu', (ev) => { ev.preventDefault(); });
+    elemen.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (!('ontouchstart' in window)) fn(); });
+    // Cegah klik biasa setelah tekan lama.
+    elemen.addEventListener('click', (ev) => {
+      if (elemen.dataset.tekanLama) { delete elemen.dataset.tekanLama; ev.stopImmediatePropagation(); }
+    }, true);
   }
 
-  // Tombol kembali HP menutup lembar/dialog dulu.
+  function tidur(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+  function formatUkuran(b) {
+    b = Number(b) || 0;
+    if (!b) return '';
+    if (b < 1024 * 1024) return Math.max(1, Math.round(b / 1024)) + ' KB';
+    return (b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',') + ' MB';
+  }
+  function formatTanggal(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' +
+      d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  /* ============================ Navigasi ============================ */
+
+  window.addEventListener('popstate', (ev) => {
+    const st = ev.state || { layar: 'album' };
+    tutupLembar();
+    if (!el.dialog.hidden) el.dialogBatal.click();
+    if (st.layar === 'album') {
+      tutupPenampilTampilan();
+      if (!el.layarMasuk.hidden) return;
+      tampilkanAlbum();
+    } else if (st.layar === 'isi' || st.layar === 'lihat') {
+      tutupPenampilTampilan();
+      const a = albums.find((x) => x.id === st.albumId) || albumAktif;
+      if (a) tampilkanIsi(a); else tampilkanAlbum();
+      if (st.layar === 'lihat') history.back();
+    }
+  });
+
   window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') {
       if (!el.dialog.hidden) el.dialogBatal.click();
       else if (!el.lembar.hidden) tutupLembar();
+      else if (!el.penampil.hidden) history.back();
+      else if (modePilih) keluarModePilih();
+    } else if (!el.penampil.hidden && el.dialog.hidden && el.lembar.hidden) {
+      if (ev.key === 'ArrowLeft') geserPenampil(-1);
+      if (ev.key === 'ArrowRight') geserPenampil(1);
     }
   });
 
-  el.tombolTambah.addEventListener('click', tambah);
+  el.tombolTambah.addEventListener('click', tambahAlbum);
   el.tombolMuatUlang.addEventListener('click', muatAlbum);
   el.tombolMenuApp.addEventListener('click', menuAplikasi);
   el.inputCari.addEventListener('input', gambarAlbum);
+  $('tombolKembali').addEventListener('click', () => history.back());
+  $('tombolMuatIsi').addEventListener('click', muatIsi);
+  $('tombolMenuIsi').addEventListener('click', menuIsiAlbum);
+  $('tombolTambahIsi').addEventListener('click', menuTambahIsi);
+  el.inputCariIsi.addEventListener('input', gambarIsi);
 
-  /* ---------------- Mulai ---------------- */
+  /* =============================== Mulai =============================== */
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
 
+  history.replaceState({ layar: 'album' }, '');
   if (apiUrl() && localStorage.getItem(KUNCI.kode)) tampilkanAlbum();
   else tampilkanMasuk();
 })();

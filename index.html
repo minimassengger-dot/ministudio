@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2.0.0">
 </head>
 <body>
 
@@ -35,7 +35,7 @@
     </div>
   </section>
 
-  <!-- ===== Layar album ===== -->
+  <!-- ===== Layar daftar album ===== -->
   <section id="layarAlbum" class="layar" hidden>
     <header class="atas">
       <h1>Album</h1>
@@ -60,6 +60,100 @@
 
     <button class="fab" id="tombolTambah">+ Album</button>
   </section>
+
+  <!-- ===== Layar isi album ===== -->
+  <section id="layarIsi" class="layar" hidden>
+    <header class="atas" id="atasIsi">
+      <button class="ikon" id="tombolKembali" aria-label="Kembali" title="Kembali">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <h1 id="judulIsi" class="judul-isi"></h1>
+      <div class="atas-aksi">
+        <button class="ikon" id="tombolMuatIsi" aria-label="Muat ulang" title="Muat ulang">
+          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+        </button>
+        <button class="ikon" id="tombolMenuIsi" aria-label="Menu album" title="Menu album">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <header class="atas pilih" id="atasPilih" hidden>
+      <button class="ikon" id="tombolBatalPilih" aria-label="Batal pilih" title="Batal">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <h1 id="jumlahPilih" class="judul-isi">0 dipilih</h1>
+      <div class="atas-aksi">
+        <button class="ikon" id="tombolPilihSemua" aria-label="Pilih semua" title="Pilih semua">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>
+        </button>
+        <button class="ikon" id="tombolPindahPilih" aria-label="Pindah atau salin" title="Pindah / salin">
+          <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M12 13h6M15 10l3 3-3 3"/></svg>
+        </button>
+        <button class="ikon" id="tombolHapusPilih" aria-label="Hapus" title="Hapus">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="cari">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="inputCariIsi" type="search" placeholder="Cari foto / video" autocomplete="off">
+    </div>
+
+    <main id="daftarIsi" class="grid-isi" aria-live="polite"></main>
+    <p id="kosongIsi" class="kosong" hidden>Album ini masih kosong.<br>Tekan <b>+ Tambah</b> untuk mengambil foto atau video.</p>
+    <p id="tidakKetemuIsi" class="kosong" hidden>Tidak ada item dengan nama itu.</p>
+
+    <button class="fab" id="tombolTambahIsi">+ Tambah</button>
+  </section>
+
+  <!-- ===== Penampil foto / video ===== -->
+  <section id="penampil" class="penampil" hidden>
+    <header class="penampil-atas">
+      <button class="ikon" id="tombolTutupPenampil" aria-label="Tutup" title="Tutup">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="penampil-judul">
+        <div id="penampilNama"></div>
+        <div id="penampilInfo" class="redup"></div>
+      </div>
+    </header>
+    <div class="penampil-isi" id="penampilIsi"></div>
+    <button class="penampil-nav kiri" id="tombolSebelum" aria-label="Sebelumnya">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <button class="penampil-nav kanan" id="tombolSesudah" aria-label="Berikutnya">
+      <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+    </button>
+    <footer class="penampil-bawah">
+      <button class="penampil-aksi" id="tombolUnduh">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Simpan</span>
+      </button>
+      <button class="penampil-aksi" id="tombolPindahSatu">
+        <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M12 13h6M15 10l3 3-3 3"/></svg><span>Pindah/Salin</span>
+      </button>
+      <button class="penampil-aksi" id="tombolHapusSatu">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Hapus</span>
+      </button>
+    </footer>
+  </section>
+
+  <!-- ===== Panel unggahan ===== -->
+  <div id="panelUnggah" class="panel-unggah" hidden>
+    <div class="panel-unggah-atas">
+      <span id="unggahJudul">Mengunggah…</span>
+      <button class="ikon kecil" id="tombolTutupUnggah" aria-label="Tutup" hidden>
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="unggahDaftar"></div>
+  </div>
+
+  <!-- Pemilih file tersembunyi -->
+  <input type="file" id="pilihFoto" accept="image/*" capture="environment" hidden>
+  <input type="file" id="pilihVideo" accept="video/*" capture="environment" hidden>
+  <input type="file" id="pilihGaleri" accept="image/*,video/*" multiple hidden>
 
   <!-- ===== Lembar menu bawah ===== -->
   <div id="lembar" class="lembar-latar" hidden>
@@ -88,6 +182,6 @@
   <div id="memuat" class="memuat" hidden><span></span></div>
 
   <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=2.0.0"></script>
 </body>
 </html>
