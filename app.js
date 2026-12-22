@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const VERSI = '2.0.0';
+  const VERSI = '2.0.1';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 4 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const SISI_FOTO = 2560;                    // sisi terpanjang foto setelah dikompres
