@@ -1,8 +1,8 @@
-/* MiniStudio — frontend (tahap 2: album + ambil foto/video + isi album) */
+/* MiniStudio — frontend (tahap 3: album + ambil foto/video + isi album + bagikan) */
 (function () {
   'use strict';
 
-  const VERSI = '2.0.1';
+  const VERSI = '3.0.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 4 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const SISI_FOTO = 2560;                    // sisi terpanjang foto setelah dikompres
@@ -654,6 +654,97 @@
   $('tombolTutupPenampil').addEventListener('click', () => history.back());
   $('tombolSebelum').addEventListener('click', () => geserPenampil(-1));
   $('tombolSesudah').addEventListener('click', () => geserPenampil(1));
+  /* ============================== Bagikan ============================== */
+
+  const BATAS_BAGI = 30;
+
+  $('tombolBagikanSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) bagikan([it]); });
+  $('tombolBagikanPilih').addEventListener('click', () => {
+    if (!dipilih.size) return toast('Pilih item dulu.');
+    bagikan(isi.filter((i) => dipilih.has(i.id)));
+  });
+
+  function bisaBagiFile() {
+    try {
+      return typeof File === 'function' && !!navigator.canShare && !!navigator.share &&
+        navigator.canShare({ files: [new File(['x'], 'cek.jpg', { type: 'image/jpeg' })] });
+    } catch (e) { return false; }
+  }
+
+  /**
+   * Bagikan item lewat menu Share bawaan HP/PC (pilih WhatsApp di situ).
+   * Kalau semua file sudah ada di memori, menu Share langsung dibuka.
+   * Kalau harus diambil dulu dari Drive, setelah siap muncul tombol "Bagikan sekarang"
+   * (browser hanya mengizinkan menu Share dibuka langsung setelah ketukan).
+   */
+  async function bagikan(items) {
+    if (!items.length) return;
+    if (items.length > BATAS_BAGI) return toast('Maksimal ' + BATAS_BAGI + ' item sekali bagikan.', true);
+    const semuaSiap = items.every((it) => cacheFile.has(it.id));
+    let files;
+    if (semuaSiap) {
+      files = items.map((it) => keFile(it, cacheFile.get(it.id).blob));
+      return bukaMenuBagi(files, items);
+    }
+    try {
+      const daftar = [];
+      for (let i = 0; i < items.length; i++) {
+        toast('Menyiapkan ' + (items.length > 1 ? (i + 1) + ' dari ' + items.length + '…' : 'file…'));
+        const f = await ambilFile(items[i]);
+        daftar.push(keFile(items[i], f.blob));
+      }
+      files = daftar;
+    } catch (e) {
+      return tanganiError(e);
+    }
+    el.toast.hidden = true;
+    const ya = await minta({
+      judul: items.length > 1 ? items.length + ' file siap dibagikan' : 'File siap dibagikan',
+      teks: 'Tekan Bagikan, lalu pilih WhatsApp (atau aplikasi lain) di menu yang muncul.',
+      ok: 'Bagikan'
+    }, async () => { bukaMenuBagi(files, items); });
+    if (!ya) return;
+  }
+
+  function keFile(item, blob) {
+    return new File([blob], item.nama, { type: item.mime || blob.type || 'application/octet-stream' });
+  }
+
+  function bukaMenuBagi(files, items) {
+    let data = null;
+    try {
+      if (bisaBagiFile() && navigator.canShare({ files: files })) data = { files: files };
+    } catch (e) { data = null; }
+    if (data) {
+      navigator.share(data).then(() => {
+        if (modePilih) keluarModePilih();
+      }).catch((e) => {
+        if (e && e.name === 'AbortError') return;          // dibatalkan pengguna
+        if (e && e.name === 'NotAllowedError') return toast('Tekan Bagikan sekali lagi.', true);
+        cadanganUnduh(files);
+      });
+      return;
+    }
+    cadanganUnduh(files);
+  }
+
+  /** Perangkat tidak mendukung berbagi file: unduh dulu, kirim manual dari WhatsApp. */
+  function cadanganUnduh(files) {
+    files.forEach((f, i) => {
+      setTimeout(() => {
+        const url = URL.createObjectURL(f);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }, i * 400);
+    });
+    toast('Perangkat ini belum bisa membagikan langsung. File diunduh ke folder Download, lalu kirim dari WhatsApp.', true);
+  }
+
   $('tombolHapusSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) hapusItem([it.id]); });
   $('tombolPindahSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) pindahAtauSalin([it.id]); });
   $('tombolUnduh').addEventListener('click', async () => {
