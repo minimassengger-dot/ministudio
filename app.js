@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const VERSI = '3.2.0';
+  const VERSI = '3.3.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 8 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const BATAS_SEKALI_KIRIM = 8 * 1024 * 1024; // file sekecil ini dikirim dalam satu permintaan
@@ -833,25 +833,59 @@
     return new File([blob], item.nama, { type: item.mime || blob.type || 'application/octet-stream' });
   }
 
+  /**
+   * Android/WhatsApp gagal kalau foto dan video dibagikan dalam satu kali Share
+   * (jenis file campuran). Jadi file dikelompokkan: foto dulu, lalu video, lalu lainnya,
+   * masing-masing dengan satu ketukan.
+   */
+  function kelompokkanFile(files) {
+    const grup = { foto: [], video: [], lain: [] };
+    files.forEach((f) => {
+      const t = f.type || '';
+      if (t.indexOf('image/') === 0) grup.foto.push(f);
+      else if (t.indexOf('video/') === 0) grup.video.push(f);
+      else grup.lain.push(f);
+    });
+    return [
+      { nama: 'foto', files: grup.foto },
+      { nama: 'video', files: grup.video },
+      { nama: 'file', files: grup.lain }
+    ].filter((g) => g.files.length);
+  }
+
   function bukaMenuBagi(files, items, cobaLangsung) {
+    const grup = kelompokkanFile(files);
+    bagikanGrup(grup, 0, items, cobaLangsung);
+  }
+
+  function bagikanGrup(grup, i, items, cobaLangsung) {
+    const g = grup[i];
+    if (!g) { if (modePilih) keluarModePilih(); return; }
+    const lanjut = () => {
+      const berikut = grup[i + 1];
+      if (!berikut) { if (modePilih) keluarModePilih(); return; }
+      minta({
+        judul: 'Lanjut bagikan ' + berikut.files.length + ' ' + berikut.nama + '?',
+        teks: g.files.length + ' ' + g.nama + ' sudah dibagikan. WhatsApp tidak bisa menerima foto dan video dalam satu kali kirim, jadi ' +
+          berikut.nama + ' dikirim terpisah. Tekan Bagikan lalu pilih kontak yang sama.',
+        ok: 'Bagikan'
+      }, async () => { bagikanGrup(grup, i + 1, items); });
+    };
     let data = null;
     try {
-      if (bisaBagiFile() && navigator.canShare({ files: files })) data = { files: files };
+      if (bisaBagiFile() && navigator.canShare({ files: g.files })) data = { files: g.files };
     } catch (e) { data = null; }
-    if (data) {
-      navigator.share(data).then(() => {
-        if (modePilih) keluarModePilih();
-      }).catch((e) => {
-        if (e && e.name === 'AbortError') return;          // dibatalkan pengguna
-        if (e && e.name === 'NotAllowedError') {
-          if (cobaLangsung) return mintaBagikan(files, items);
-          return toast('Tekan Bagikan sekali lagi.', true);
-        }
-        cadanganUnduh(files);
-      });
-      return;
-    }
-    cadanganUnduh(files);
+    if (!data) { cadanganUnduh(g.files); setTimeout(lanjut, 600); return; }
+    navigator.share(data).then(lanjut).catch((e) => {
+      if (e && e.name === 'AbortError') return;          // dibatalkan pengguna
+      if (e && e.name === 'NotAllowedError') {
+        if (cobaLangsung && i === 0) return mintaBagikan(grup.reduce((a, x) => a.concat(x.files), []), items);
+        return minta({ judul: 'Bagikan ' + g.files.length + ' ' + g.nama, teks: 'Tekan Bagikan lalu pilih WhatsApp.', ok: 'Bagikan' },
+          async () => { bagikanGrup(grup, i, items); });
+      }
+      cadanganUnduh(g.files);
+      setTimeout(lanjut, 600);
+    });
   }
 
   /** Perangkat tidak mendukung berbagi file: unduh dulu, kirim manual dari WhatsApp. */
