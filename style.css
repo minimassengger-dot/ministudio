@@ -357,3 +357,16 @@ label { display: block; font-size: 14px; color: var(--redup); margin: 14px 0 6px
 /* =================== Tahap 3: bagikan =================== */
 .penampil-aksi { padding: 6px 8px; }
 .penampil-aksi span { white-space: nowrap; }
+
+/* =================== 3.2: unggah di belakang layar =================== */
+.isi.pending img { filter: brightness(.6); }
+.unggah-lapis {
+  position: absolute; inset: auto 0 0 0;
+  padding: 4px 6px;
+  font-size: 12px; font-weight: 700; text-align: center;
+  color: #fff; background: rgba(0,0,0,.55);
+}
+.unggah-lapis.gagal { background: rgba(185,28,28,.85); }
+.panel-unggah { padding: 8px 12px; }
+.panel-unggah .unggah-bar { margin-top: 6px; }
+.panel-unggah-atas { margin-bottom: 0; font-size: 14px; }

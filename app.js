@@ -2,9 +2,11 @@
 (function () {
   'use strict';
 
-  const VERSI = '3.1.0';
+  const VERSI = '3.2.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
-  const POTONGAN_UNGGAH = 4 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
+  const POTONGAN_UNGGAH = 8 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
+  const BATAS_SEKALI_KIRIM = 8 * 1024 * 1024; // file sekecil ini dikirim dalam satu permintaan
+  const UNGGAH_PARALEL = 3;                  // file diunggah bersamaan
   const SISI_FOTO = 2560;                    // sisi terpanjang foto setelah dikompres
   const SISI_THUMB = 240;
 
@@ -322,8 +324,8 @@
     try {
       const data = await api('daftarIsi', { albumId: a.id });
       if (albumAktif !== a) return;
-      isi = data;
-      a.jumlah = isi.length;
+      isi = itemTertunda(a.id).concat(data);
+      a.jumlah = data.length;
       simpanCache();
       gambarIsi();
     } catch (e) {
@@ -371,12 +373,18 @@
       c.className = 'centang';
       c.innerHTML = SVG_CENTANG;
       kotak.appendChild(c);
+      if (item.pending) {
+        kotak.classList.add('pending');
+        kotak.appendChild(lapisanUnggah(item));
+      }
 
       kotak.addEventListener('click', () => {
+        if (item.pending) { if (!modePilih) tanganiItemTertunda(item); return; }
         if (modePilih) togglePilih(item.id);
         else bukaPenampil(item.id);
       });
       tekanLama(kotak, () => {
+        if (item.pending) return;
         if (!modePilih) masukModePilih();
         togglePilih(item.id, true);
       });
@@ -427,7 +435,8 @@
   $('tombolBatalPilih').addEventListener('click', keluarModePilih);
   $('tombolPilihSemua').addEventListener('click', () => {
     const tampil = isiTampil();
-    if (dipilih.size === tampil.length) dipilih.clear(); else tampil.forEach((i) => dipilih.add(i.id));
+    const bisa = tampil.filter((i) => !i.pending);
+    if (dipilih.size === bisa.length) dipilih.clear(); else bisa.forEach((i) => dipilih.add(i.id));
     perbaruiPilih();
   });
   $('tombolHapusPilih').addEventListener('click', () => {
@@ -862,8 +871,8 @@
     toast('Perangkat ini belum bisa membagikan langsung. File diunduh ke folder Download, lalu kirim dari WhatsApp.', true);
   }
 
-  $('tombolHapusSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) hapusItem([it.id]); });
-  $('tombolPindahSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) pindahAtauSalin([it.id]); });
+  $('tombolHapusSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) { if (it.pending) return toast('Tunggu sampai unggahan selesai.'); hapusItem([it.id]); } });
+  $('tombolPindahSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) { if (it.pending) return toast('Tunggu sampai unggahan selesai.'); pindahAtauSalin([it.id]); } });
   $('tombolUnduh').addEventListener('click', async () => {
     const it = isi[indexLihat];
     if (!it) return;
@@ -918,134 +927,221 @@
     });
   });
 
+  /*
+   * Unggahan berjalan di belakang layar: item langsung tampil di album dengan
+   * tanda persen, dan sudah bisa dibuka atau dibagikan dari file di HP.
+   */
   const antrian = [];
-  let sedangUnggah = false;
-  let jumlahSelesai = 0, jumlahGagal = 0;
+  const tugasUnggah = new Map();   // id sementara -> tugas
+  let pekerjaUnggah = 0, nomorTmp = 0, timerPanel = null;
+  const stat = { total: 0, selesai: 0, gagal: 0, byteTotal: 0, byteKirim: 0 };
+
+  function sedangMengunggah() { return pekerjaUnggah > 0 || antrian.length > 0; }
 
   function antreUnggah(files, album, dariKamera) {
     files.forEach((file) => {
-      const baris = buatBarisUnggah(file);
-      antrian.push({ file: file, album: album, dariKamera: dariKamera, baris: baris });
+      const mime = file.type || tebakMime(file.name);
+      const jenis = mime.indexOf('image/') === 0 ? 'foto' : mime.indexOf('video/') === 0 ? 'video' : 'file';
+      const item = {
+        id: 'tmp' + (++nomorTmp) + '-' + Date.now(), albumId: album.id, nama: file.name || 'file',
+        jenis: jenis, mime: mime, ukuran: file.size, dibuat: new Date().toISOString(),
+        thumb: '', catatan: '', pending: true, progres: 0, gagal: ''
+      };
+      const f = simpanMemori(item.id, file);
+      if (jenis === 'foto') item.thumb = f.url;   // tampil seketika, diganti thumbnail kecil sebentar lagi
+      const tugas = { file: file, album: album, dariKamera: dariKamera, item: item, terkirim: 0, ukuran: file.size };
+      tugasUnggah.set(item.id, tugas);
+      antrian.push(tugas);
+      stat.total++;
+      stat.byteTotal += file.size;
+      if (albumAktif && albumAktif.id === album.id) isi.unshift(item);
     });
-    el.panelUnggah.hidden = false;
-    el.tombolTutupUnggah.hidden = true;
-    perbaruiJudulUnggah();
-    if (!sedangUnggah) prosesAntrian();
+    if (albumAktif && albumAktif.id === album.id) gambarIsi();
+    perbaruiPanel();
+    while (pekerjaUnggah < UNGGAH_PARALEL && antrian.length) jalankanPekerja();
   }
 
-  function buatBarisUnggah(file) {
-    const b = document.createElement('div');
-    b.className = 'unggah-baris';
-    const ikon = document.createElement('div');
-    ikon.className = 'unggah-ikon';
-    const teks = document.createElement('div');
-    teks.className = 'unggah-teks';
-    const n = document.createElement('div');
-    n.className = 'n';
-    n.textContent = file.name || 'file';
-    const s = document.createElement('div');
-    s.className = 's';
-    s.textContent = 'Menunggu…';
-    const bar = document.createElement('div');
-    bar.className = 'unggah-bar';
-    bar.innerHTML = '<span></span>';
-    teks.append(n, s, bar);
-    b.append(ikon, teks);
-    el.unggahDaftar.appendChild(b);
-    return {
-      el: b,
-      status: (t, gagal) => { s.textContent = t; s.classList.toggle('gagal', !!gagal); },
-      progres: (p) => { bar.firstChild.style.width = Math.round(p * 100) + '%'; },
-      thumb: (src) => { const img = document.createElement('img'); img.src = src; img.alt = ''; ikon.replaceWith(img); },
-      nama: (t) => { n.textContent = t; }
-    };
-  }
-
-  function perbaruiJudulUnggah() {
-    const total = jumlahSelesai + jumlahGagal + antrian.length + (sedangUnggah ? 1 : 0);
-    if (sedangUnggah || antrian.length) {
-      el.unggahJudul.textContent = 'Mengunggah ' + Math.min(total, jumlahSelesai + jumlahGagal + 1) + ' dari ' + total + '…';
-    } else {
-      el.unggahJudul.textContent = jumlahGagal
-        ? jumlahSelesai + ' berhasil, ' + jumlahGagal + ' gagal'
-        : jumlahSelesai + ' file berhasil diunggah';
-    }
-  }
-
-  async function prosesAntrian() {
-    sedangUnggah = true;
+  async function jalankanPekerja() {
+    pekerjaUnggah++;
     while (antrian.length) {
-      const tugas = antrian.shift();
-      perbaruiJudulUnggah();
+      const t = antrian.shift();
       try {
-        await unggahSatu(tugas);
-        jumlahSelesai++;
+        await unggahSatu(t);
+        stat.selesai++;
       } catch (e) {
-        jumlahGagal++;
-        tugas.baris.status(e.message || 'Gagal', true);
+        stat.gagal++;
+        t.item.gagal = e.message || 'Gagal';
+        perbaruiKotak(t.item);
         if (e.kodeSalah) { tanganiError(e); antrian.length = 0; }
       }
+      perbaruiPanel();
     }
-    sedangUnggah = false;
-    perbaruiJudulUnggah();
-    el.tombolTutupUnggah.hidden = false;
-    if (!jumlahGagal) {
-      setTimeout(() => { if (!sedangUnggah) tutupPanelUnggah(); }, 3000);
+    pekerjaUnggah--;
+    perbaruiPanel();
+  }
+
+  function perbaruiPanel() {
+    clearTimeout(timerPanel);
+    const jalan = sedangMengunggah();
+    if (!stat.total) { el.panelUnggah.hidden = true; return; }
+    el.panelUnggah.hidden = false;
+    const persen = stat.byteTotal ? Math.min(100, Math.round(stat.byteKirim / stat.byteTotal * 100)) : 0;
+    if (jalan) {
+      el.unggahJudul.textContent = 'Mengunggah · ' + stat.selesai + ' dari ' + stat.total + ' selesai · ' + persen + '%';
+    } else if (stat.gagal) {
+      el.unggahJudul.textContent = stat.gagal + ' gagal. Ketuk item bertanda merah untuk coba lagi.';
+    } else {
+      el.unggahJudul.textContent = stat.selesai + ' file tersimpan di Drive';
     }
+    el.unggahDaftar.innerHTML = '<div class="unggah-bar"><span style="width:' + (jalan ? persen : 100) + '%"></span></div>';
+    el.tombolTutupUnggah.hidden = jalan;
+    if (!jalan && !stat.gagal) timerPanel = setTimeout(tutupPanelUnggah, 2500);
   }
 
   function tutupPanelUnggah() {
+    if (sedangMengunggah()) return;
     el.panelUnggah.hidden = true;
-    el.unggahDaftar.innerHTML = '';
-    jumlahSelesai = jumlahGagal = 0;
+    stat.selesai = stat.byteKirim = 0;
+    // item gagal tetap ada di album, tetap dihitung supaya bisa dicoba lagi
+    stat.total = stat.gagal;
+    stat.byteTotal = 0;
+    tugasUnggah.forEach((t) => { if (t.item.gagal) { stat.byteTotal += t.ukuran; t.terkirim = 0; } });
   }
-  el.tombolTutupUnggah.addEventListener('click', tutupPanelUnggah);
+  el.tombolTutupUnggah.addEventListener('click', () => { el.panelUnggah.hidden = true; });
 
-  async function unggahSatu(tugas) {
-    const b = tugas.baris;
-    b.status('Menyiapkan…');
-    const siap = await siapkanFile(tugas.file, tugas.dariKamera);
-    if (siap.thumb) b.thumb(siap.thumb);
-    b.nama(siap.nama);
+  function lapisanUnggah(item) {
+    const lapis = document.createElement('div');
+    lapis.className = 'unggah-lapis' + (item.gagal ? ' gagal' : '');
+    lapis.textContent = item.gagal ? 'Gagal · ketuk' : Math.round((item.progres || 0) * 100) + '%';
+    return lapis;
+  }
 
+  /** Perbarui satu kotak tanpa menggambar ulang seluruh album. */
+  function perbaruiKotak(item) {
+    const kotak = el.daftarIsi.querySelector('.isi[data-id="' + item.id + '"]');
+    if (!kotak) return;
+    const img = kotak.querySelector('img');
+    if (item.thumb && img && img.getAttribute('src') !== item.thumb) img.src = item.thumb;
+    const lama = kotak.querySelector('.unggah-lapis');
+    if (lama) lama.replaceWith(lapisanUnggah(item));
+  }
+
+  function tanganiItemTertunda(item) {
+    const t = tugasUnggah.get(item.id);
+    if (!t) return;
+    if (item.gagal) {
+      bukaLembar(item.nama + ': ' + item.gagal, [
+        { teks: 'Coba unggah lagi', aksi: () => {
+          item.gagal = ''; item.progres = 0;
+          stat.gagal = Math.max(0, stat.gagal - 1);
+          if (stat.total < stat.selesai + stat.gagal + 1) stat.total = stat.selesai + stat.gagal + 1;
+          antrian.push(t); perbaruiKotak(item); perbaruiPanel();
+          while (pekerjaUnggah < UNGGAH_PARALEL && antrian.length) jalankanPekerja();
+        } },
+        { teks: 'Buang dari daftar', bahaya: true, aksi: () => {
+          tugasUnggah.delete(item.id);
+          stat.gagal = Math.max(0, stat.gagal - 1);
+          stat.total = Math.max(0, stat.total - 1);
+          isi = isi.filter((x) => x.id !== item.id);
+          gambarIsi(); perbaruiPanel();
+        } }
+      ]);
+      return;
+    }
+    bukaPenampil(item.id);
+  }
+
+  async function unggahSatu(t) {
+    const it = t.item;
+    it.progres = 0.02;
+    perbaruiKotak(it);
+    const siap = await siapkanFile(t.file, t.dariKamera);
     const blob = siap.blob;
     const total = blob.size;
-    b.status('Mengunggah 0%');
-    const mulaiRes = await api('mulaiUnggah', {
-      albumId: tugas.album.id, nama: siap.nama, mime: siap.mime, ukuran: total
-    }, { diam: true });
+    it.nama = siap.nama;
+    it.mime = siap.mime;
+    it.ukuran = total;
+    if (siap.thumb) it.thumb = siap.thumb;
+    if (blob !== t.file) {
+      const lama = cacheFile.get(it.id);
+      if (lama) { cacheFile.delete(it.id); URL.revokeObjectURL(lama.url); }
+      simpanMemori(it.id, blob);
+    }
+    stat.byteTotal += total - t.ukuran;
+    t.ukuran = total;
+    perbaruiKotak(it);
 
-    let mulai = 0;
-    let hasil = null;
-    while (mulai < total) {
-      const potong = blob.slice(mulai, Math.min(total, mulai + POTONGAN_UNGGAH));
-      const data = await blobKeBase64(potong);
-      const terakhir = mulai + potong.size >= total;
-      const kirim = {
-        sesi: mulaiRes.sesi, data: data, mulai: mulai, total: total, mime: siap.mime,
-        albumId: tugas.album.id, nama: siap.nama
-      };
-      if (terakhir) kirim.thumb = siap.thumb || '';
-      hasil = await cobaUlang(() => api('kirimPotongan', kirim, { diam: true }), 3);
-      mulai += potong.size;
-      b.progres(mulai / total);
-      b.status(terakhir ? 'Menyimpan…' : 'Mengunggah ' + Math.round(mulai / total * 100) + '%');
+    stat.byteKirim -= t.terkirim;     // kalau mengulang, hitung dari awal
+    t.terkirim = 0;
+    const lapor = (n) => {
+      stat.byteKirim += n - t.terkirim;
+      t.terkirim = n;
+      it.progres = Math.max(0.05, n / total);
+      perbaruiKotak(it);
+      perbaruiPanel();
+    };
+    const ambilThumb = async () => siap.thumb || (siap.thumbJanji ? await siap.thumbJanji.catch(() => '') : '');
+
+    let hasil;
+    if (total <= BATAS_SEKALI_KIRIM) {
+      const data = await blobKeBase64(blob);
+      lapor(Math.round(total * 0.3));
+      const thumb = await ambilThumb();
+      hasil = await cobaUlang(() => api('unggahKecil', {
+        albumId: t.album.id, nama: siap.nama, mime: siap.mime, data: data, thumb: thumb
+      }, { diam: true }), 3);
+      lapor(total);
+    } else {
+      const mulaiRes = await cobaUlang(() => api('mulaiUnggah', {
+        albumId: t.album.id, nama: siap.nama, mime: siap.mime, ukuran: total
+      }, { diam: true }), 3);
+      let mulai = 0;
+      while (mulai < total) {
+        const potong = blob.slice(mulai, Math.min(total, mulai + POTONGAN_UNGGAH));
+        const data = await blobKeBase64(potong);
+        const terakhir = mulai + potong.size >= total;
+        const kirim = { sesi: mulaiRes.sesi, data: data, mulai: mulai, total: total, mime: siap.mime, albumId: t.album.id, nama: siap.nama };
+        if (terakhir) kirim.thumb = await ambilThumb();
+        hasil = await cobaUlang(() => api('kirimPotongan', kirim, { diam: true }), 3);
+        mulai += potong.size;
+        lapor(mulai);
+      }
     }
     if (!hasil || !hasil.selesai) throw new Error('Unggahan belum selesai di Drive. Coba lagi.');
-    b.status('Selesai · ' + formatUkuran(total));
-    b.progres(1);
+    selesaiUnggah(t, hasil.item, blob);
+  }
 
-    const item = hasil.item;
-    const album = albums.find((a) => a.id === tugas.album.id) || tugas.album;
+  function selesaiUnggah(t, item, blob) {
+    const tmpId = t.item.id;
+    tugasUnggah.delete(tmpId);
+    const m = cacheFile.get(tmpId);
+    if (m) { cacheFile.delete(tmpId); cacheFile.set(item.id, m); }
+    else simpanMemori(item.id, blob);
+    tulisDisk(item.id, blob);
+
+    const album = albums.find((a) => a.id === item.albumId) || t.album;
     album.jumlah = (album.jumlah || 0) + 1;
     if (item.thumb) album.sampul = item.thumb;
     simpanCache();
-    simpanMemori(item.id, blob);
-    tulisDisk(item.id, blob);
-    if (albumAktif && albumAktif.id === item.albumId) {
-      isi.unshift(item);
-      gambarIsi();
+
+    const idx = isi.findIndex((x) => x.id === tmpId);
+    if (idx >= 0) {
+      isi[idx] = item;
+      const kotak = el.daftarIsi.querySelector('.isi[data-id="' + tmpId + '"]');
+      if (kotak && !modePilih) gambarIsi();
+      else if (kotak) kotak.dataset.id = item.id;
+      if (!el.penampil.hidden && indexLihat === idx) {
+        el.penampilNama.textContent = item.nama;
+        el.penampilInfo.textContent = [formatTanggal(item.dibuat), formatUkuran(item.ukuran)].filter(Boolean).join(' · ');
+      }
     }
+  }
+
+  /** Item yang masih diunggah ke album ini (dipakai saat album dimuat ulang). */
+  function itemTertunda(albumId) {
+    const out = [];
+    tugasUnggah.forEach((t) => { if (t.item.albumId === albumId) out.push(t.item); });
+    return out.reverse();
   }
 
   async function cobaUlang(fn, kali) {
@@ -1085,15 +1181,14 @@
         }
         URL.revokeObjectURL(img.src);
       }
-    } else if (jenis === 'video') {
-      thumb = await thumbVideo(file).catch(() => '');
     }
+    const thumbJanji = jenis === 'video' ? thumbVideo(file).catch(() => '') : null;
 
     if (dariKamera || !nama || /^(image|video|photo|IMG|VID)?[-_ ]?\d*\.(jpe?g|png|mp4|webm|3gp|mov)$/i.test(nama) && nama.length < 12) {
       const ext = (nama.split('.').pop() || '').toLowerCase();
       nama = (jenis === 'video' ? 'Video ' : jenis === 'foto' ? 'Foto ' : 'File ') + capWaktu() + '.' + (ext && ext.length <= 4 && nama.includes('.') ? ext : ekstensiDariMime(outMime));
     }
-    return { blob: blob, mime: outMime || 'application/octet-stream', nama: nama, thumb: thumb };
+    return { blob: blob, mime: outMime || 'application/octet-stream', nama: nama, thumb: thumb, thumbJanji: thumbJanji };
   }
 
   function muatGambar(file) {
@@ -1194,7 +1289,7 @@
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (sedangUnggah || antrian.length) { e.preventDefault(); e.returnValue = ''; }
+    if (sedangMengunggah()) { e.preventDefault(); e.returnValue = ''; }
   });
 
   /* ============================ Menu aplikasi ============================ */
