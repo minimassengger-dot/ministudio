@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const VERSI = '3.0.0';
+  const VERSI = '3.1.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 4 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const SISI_FOTO = 2560;                    // sisi terpanjang foto setelah dikompres
@@ -415,6 +415,7 @@
   function togglePilih(id, paksaPilih) {
     if (dipilih.has(id) && !paksaPilih) dipilih.delete(id); else dipilih.add(id);
     perbaruiPilih();
+    if (dipilih.has(id)) siapkanDiam([isi.find((i) => i.id === id)]);
   }
   function perbaruiPilih() {
     el.jumlahPilih.textContent = dipilih.size + ' dipilih';
@@ -451,12 +452,13 @@
       await api('hapusIsi', { ids: ids });
     });
     if (!ya) return;
-    buangDariIsi(ids);
+    buangDariIsi(ids, true);
     toast(ids.length === 1 ? 'Item dipindah ke Trash.' : ids.length + ' item dipindah ke Trash.');
   }
 
-  function buangDariIsi(ids) {
+  function buangDariIsi(ids, hapusSimpanan) {
     const s = new Set(ids);
+    if (hapusSimpanan) hapusDisk(ids);
     isi = isi.filter((i) => !s.has(i.id));
     if (albumAktif) {
       albumAktif.jumlah = isi.length;
@@ -582,8 +584,9 @@
       const f = await ambilFile(item, (p) => {
         const bar = muat.querySelector('.bar span');
         if (bar) bar.style.width = Math.round(p * 100) + '%';
-      }, token);
+      });
       if (token !== tokenLihat) return;
+      siapkanDiam([isi[indexLihat + 1], isi[indexLihat - 1]], 10 * 1024 * 1024);
       el.penampilIsi.innerHTML = '';
       if (item.jenis === 'video') {
         const vid = document.createElement('video');
@@ -611,37 +614,134 @@
     }
   }
 
-  /** Ambil file utuh dari Drive (bertahap), simpan di memori sementara. */
-  async function ambilFile(item, onProgres, token) {
-    const ada = cacheFile.get(item.id);
-    if (ada) {
-      cacheFile.delete(item.id); cacheFile.set(item.id, ada); // segarkan urutan
-      return ada;
-    }
-    const bagian = [];
-    let mulai = 0;
-    let total = item.ukuran || 0;
-    for (;;) {
-      if (token !== undefined && token !== tokenLihat) { const e = new Error('dibatalkan'); e.dibatalkan = true; throw e; }
-      const r = await api('ambilPotongan', { id: item.id, mulai: mulai }, { diam: mulai > 0 });
-      total = r.total || total;
-      if (r.data) {
-        const b = base64KeBytes(r.data);
-        bagian.push(b);
-        mulai += b.length;
-      }
-      if (onProgres && total) onProgres(Math.min(1, mulai / total));
-      if (r.selesai || !r.data) break;
-    }
-    const blob = new Blob(bagian, { type: item.mime || 'application/octet-stream' });
+  /* ----- Simpanan file: memori → penyimpanan HP (Cache Storage) → Drive ----- */
+
+  const CACHE_DISK = 'ministudio-file-v1';
+  const KUNCI_DISK = 'ms_disk_index';
+  const BATAS_DISK = 500 * 1024 * 1024;   // simpan maksimal ±500 MB file di HP
+  const PARALEL = 3;                        // potongan diunduh bersamaan
+  const sedangAmbil = new Map();            // id -> Promise
+
+  function simpanMemori(id, blob) {
+    const lama = cacheFile.get(id);
+    if (lama) { cacheFile.delete(id); cacheFile.set(id, lama); return lama; }
     const f = { blob: blob, url: URL.createObjectURL(blob) };
-    cacheFile.set(item.id, f);
+    cacheFile.set(id, f);
     while (cacheFile.size > BATAS_CACHE) {
       const kunciLama = cacheFile.keys().next().value;
       URL.revokeObjectURL(cacheFile.get(kunciLama).url);
       cacheFile.delete(kunciLama);
     }
     return f;
+  }
+
+  function alamatDisk(id) {
+    return location.origin + location.pathname.replace(/[^/]*$/, '') + '__file/' + encodeURIComponent(id);
+  }
+  function bacaIndeksDisk() {
+    try { return JSON.parse(localStorage.getItem(KUNCI_DISK) || '[]'); } catch (e) { return []; }
+  }
+  async function bacaDisk(id) {
+    try {
+      if (!('caches' in window)) return null;
+      const c = await caches.open(CACHE_DISK);
+      const r = await c.match(alamatDisk(id));
+      return r ? await r.blob() : null;
+    } catch (e) { return null; }
+  }
+  async function tulisDisk(id, blob) {
+    try {
+      if (!('caches' in window) || blob.size > 150 * 1024 * 1024) return;
+      const c = await caches.open(CACHE_DISK);
+      await c.put(alamatDisk(id), new Response(blob, { headers: { 'Content-Type': blob.type || 'application/octet-stream' } }));
+      let idx = bacaIndeksDisk().filter((x) => x.id !== id);
+      idx.push({ id: id, s: blob.size, t: Date.now() });
+      let total = idx.reduce((a, x) => a + x.s, 0);
+      while (total > BATAS_DISK && idx.length > 1) {
+        const buang = idx.shift();
+        total -= buang.s;
+        await c.delete(alamatDisk(buang.id));
+      }
+      localStorage.setItem(KUNCI_DISK, JSON.stringify(idx));
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    } catch (e) { /* penyimpanan penuh: abaikan */ }
+  }
+  async function hapusDisk(ids) {
+    try {
+      if (!('caches' in window)) return;
+      const c = await caches.open(CACHE_DISK);
+      for (const id of ids) await c.delete(alamatDisk(id));
+      const s = new Set(ids);
+      localStorage.setItem(KUNCI_DISK, JSON.stringify(bacaIndeksDisk().filter((x) => !s.has(x.id))));
+    } catch (e) { /* abaikan */ }
+  }
+
+  /** Ambil file utuh. Urutan: memori, penyimpanan HP, lalu Drive (potongan diunduh paralel). */
+  function ambilFile(item, onProgres) {
+    const ada = cacheFile.get(item.id);
+    if (ada) return Promise.resolve(simpanMemori(item.id, ada.blob));
+    if (sedangAmbil.has(item.id)) return sedangAmbil.get(item.id);
+    const janji = (async () => {
+      const dariDisk = await bacaDisk(item.id);
+      if (dariDisk) return simpanMemori(item.id, dariDisk);
+      const blob = await unduhDrive(item, onProgres);
+      tulisDisk(item.id, blob);
+      return simpanMemori(item.id, blob);
+    })();
+    sedangAmbil.set(item.id, janji);
+    janji.then(() => sedangAmbil.delete(item.id), () => sedangAmbil.delete(item.id));
+    return janji;
+  }
+
+  async function unduhDrive(item, onProgres) {
+    // Potongan pertama memberi tahu ukuran total dan ukuran potongan dari server.
+    const r0 = await api('ambilPotongan', { id: item.id, mulai: 0 });
+    const pertama = base64KeBytes(r0.data || '');
+    const total = r0.total || pertama.length;
+    const bagian = [pertama];
+    let diterima = pertama.length;
+    if (onProgres && total) onProgres(Math.min(1, diterima / total));
+    if (!r0.selesai && pertama.length && total > pertama.length) {
+      const ukuran = pertama.length;
+      const posisi = [];
+      for (let m = ukuran; m < total; m += ukuran) posisi.push(m);
+      const hasil = new Array(posisi.length);
+      let berikut = 0;
+      const pekerja = async () => {
+        while (berikut < posisi.length) {
+          const i = berikut++;
+          const r = await cobaUlang(() => api('ambilPotongan', { id: item.id, mulai: posisi[i] }, { diam: true }), 3);
+          hasil[i] = base64KeBytes(r.data || '');
+          diterima += hasil[i].length;
+          if (onProgres) onProgres(Math.min(1, diterima / total));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(PARALEL, posisi.length) }, pekerja));
+      hasil.forEach((b) => bagian.push(b));
+    }
+    return new Blob(bagian, { type: item.mime || 'application/octet-stream' });
+  }
+
+  /** Siapkan file di belakang layar (saat memilih item / melihat foto), supaya Bagikan langsung jalan. */
+  const antreSiap = [];
+  let pekerjaSiap = 0;
+  function siapkanDiam(items, batasUkuran) {
+    items.forEach((it) => {
+      if (!it || cacheFile.has(it.id) || sedangAmbil.has(it.id) || antreSiap.includes(it)) return;
+      if ((it.ukuran || 0) > (batasUkuran || 25 * 1024 * 1024)) return;
+      if (it.jenis !== 'foto' && it.jenis !== 'video' && it.jenis !== 'pdf') return;
+      antreSiap.push(it);
+    });
+    while (pekerjaSiap < 2 && antreSiap.length) {
+      pekerjaSiap++;
+      (async () => {
+        while (antreSiap.length) {
+          const it = antreSiap.shift();
+          try { await ambilFile(it); } catch (e) { /* abaikan, akan dicoba lagi saat dibutuhkan */ }
+        }
+        pekerjaSiap--;
+      })();
+    }
   }
 
   function geserPenampil(arah) {
@@ -687,30 +787,44 @@
       return bukaMenuBagi(files, items);
     }
     try {
-      const daftar = [];
-      for (let i = 0; i < items.length; i++) {
-        toast('Menyiapkan ' + (items.length > 1 ? (i + 1) + ' dari ' + items.length + '…' : 'file…'));
-        const f = await ambilFile(items[i]);
-        daftar.push(keFile(items[i], f.blob));
-      }
-      files = daftar;
+      let selesai = 0;
+      const tampilProgres = () => toast('Menyiapkan ' + (items.length > 1 ? selesai + ' dari ' + items.length + ' file…' : 'file…'));
+      tampilProgres();
+      const hasil = new Array(items.length);
+      let berikut = 0;
+      const pekerja = async () => {
+        while (berikut < items.length) {
+          const i = berikut++;
+          const f = await ambilFile(items[i]);
+          hasil[i] = keFile(items[i], f.blob);
+          selesai++;
+          tampilProgres();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, items.length) }, pekerja));
+      files = hasil;
     } catch (e) {
       return tanganiError(e);
     }
     el.toast.hidden = true;
-    const ya = await minta({
+    // Kalau persiapan cepat, browser masih mengizinkan menu Share dibuka langsung.
+    if (navigator.userActivation && navigator.userActivation.isActive) return bukaMenuBagi(files, items, true);
+    mintaBagikan(files, items);
+  }
+
+  function mintaBagikan(files, items) {
+    return minta({
       judul: items.length > 1 ? items.length + ' file siap dibagikan' : 'File siap dibagikan',
       teks: 'Tekan Bagikan, lalu pilih WhatsApp (atau aplikasi lain) di menu yang muncul.',
       ok: 'Bagikan'
     }, async () => { bukaMenuBagi(files, items); });
-    if (!ya) return;
   }
 
   function keFile(item, blob) {
     return new File([blob], item.nama, { type: item.mime || blob.type || 'application/octet-stream' });
   }
 
-  function bukaMenuBagi(files, items) {
+  function bukaMenuBagi(files, items, cobaLangsung) {
     let data = null;
     try {
       if (bisaBagiFile() && navigator.canShare({ files: files })) data = { files: files };
@@ -720,7 +834,10 @@
         if (modePilih) keluarModePilih();
       }).catch((e) => {
         if (e && e.name === 'AbortError') return;          // dibatalkan pengguna
-        if (e && e.name === 'NotAllowedError') return toast('Tekan Bagikan sekali lagi.', true);
+        if (e && e.name === 'NotAllowedError') {
+          if (cobaLangsung) return mintaBagikan(files, items);
+          return toast('Tekan Bagikan sekali lagi.', true);
+        }
         cadanganUnduh(files);
       });
       return;
@@ -923,7 +1040,8 @@
     album.jumlah = (album.jumlah || 0) + 1;
     if (item.thumb) album.sampul = item.thumb;
     simpanCache();
-    cacheFile.set(item.id, { blob: blob, url: URL.createObjectURL(blob) });
+    simpanMemori(item.id, blob);
+    tulisDisk(item.id, blob);
     if (albumAktif && albumAktif.id === item.albumId) {
       isi.unshift(item);
       gambarIsi();
