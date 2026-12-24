@@ -370,3 +370,46 @@ label { display: block; font-size: 14px; color: var(--redup); margin: 14px 0 6px
 .panel-unggah { padding: 8px 12px; }
 .panel-unggah .unggah-bar { margin-top: 6px; }
 .panel-unggah-atas { margin-bottom: 0; font-size: 14px; }
+
+/* =================== Tahap 4: PDF =================== */
+.layar-pdf {
+  position: fixed; inset: 0; z-index: 14;
+  background: var(--latar);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+.pdf-form { padding: 0 16px; }
+.pdf-form label:first-child { margin-top: 4px; }
+.pilihan-seg { display: flex; gap: 8px; }
+.pilihan-seg button {
+  flex: 1; padding: 10px; border-radius: 10px;
+  border: 1px solid var(--garis); background: var(--kartu-2); color: var(--teks);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.pilihan-seg button.aktif { background: var(--aksen); color: var(--aksen-teks); border-color: var(--aksen); }
+.centang-baris { display: flex !important; align-items: center; gap: 10px; color: var(--teks) !important; font-size: 15px !important; }
+.centang-baris input { width: 20px; height: 20px; accent-color: var(--aksen); }
+.centang-baris.mati { opacity: .5; }
+.pdf-daftar {
+  list-style: none; margin: 0; padding: 0 16px 12px;
+  flex: 1; overflow: auto;
+}
+.pdf-daftar li {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--kartu); border-radius: 12px;
+  padding: 6px 6px 6px 10px; margin-bottom: 6px;
+}
+.pdf-daftar .no { width: 22px; text-align: center; color: var(--redup); font-weight: 700; }
+.pdf-daftar img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: var(--kartu-2); }
+.pdf-daftar .nm { flex: 1; min-width: 0; font-size: 14px; }
+.pdf-daftar .nm div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pdf-daftar .nm .redup { font-size: 12px; }
+.pdf-daftar .ikon { width: 38px; height: 38px; }
+.pdf-daftar .ikon:disabled { opacity: .25; }
+.pdf-bawah { padding: 10px 16px calc(12px + var(--aman-bawah)); border-top: 1px solid var(--garis); }
+.pdf-bawah .tombol.lebar { margin-top: 0; }
+
+.penampil-isi .pdf-pratinjau { width: 100%; height: 100%; border: 0; background: #fff; }
+.penampil-isi .pdf-kotak { text-align: center; padding: 20px; color: var(--redup); }
+.penampil-isi .pdf-kotak img { max-width: 60vw; max-height: 50vh; display: block; margin: 0 auto 14px; box-shadow: 0 4px 20px rgba(0,0,0,.6); }
+.isi .lencana.pdf { background: #b91c1c; }

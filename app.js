@@ -1,8 +1,8 @@
-/* MiniStudio — frontend (tahap 3: album + ambil foto/video + isi album + bagikan) */
+/* MiniStudio — frontend (tahap 4: album + ambil foto/video + isi album + bagikan + PDF) */
 (function () {
   'use strict';
 
-  const VERSI = '3.3.0';
+  const VERSI = '4.0.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 8 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const BATAS_SEKALI_KIRIM = 8 * 1024 * 1024; // file sekecil ini dikirim dalam satu permintaan
@@ -19,6 +19,7 @@
     tombolTambah: $('tombolTambah'), tombolMuatUlang: $('tombolMuatUlang'), tombolMenuApp: $('tombolMenuApp'),
     atasIsi: $('atasIsi'), atasPilih: $('atasPilih'), judulIsi: $('judulIsi'), jumlahPilih: $('jumlahPilih'),
     daftarIsi: $('daftarIsi'), kosongIsi: $('kosongIsi'), tidakKetemuIsi: $('tidakKetemuIsi'), inputCariIsi: $('inputCariIsi'),
+    layarPdf: $('layarPdf'),
     penampil: $('penampil'), penampilIsi: $('penampilIsi'), penampilNama: $('penampilNama'), penampilInfo: $('penampilInfo'),
     panelUnggah: $('panelUnggah'), unggahJudul: $('unggahJudul'), unggahDaftar: $('unggahDaftar'), tombolTutupUnggah: $('tombolTutupUnggah'),
     pilihFoto: $('pilihFoto'), pilihVideo: $('pilihVideo'), pilihGaleri: $('pilihGaleri'),
@@ -368,6 +369,11 @@
         l.className = 'lencana';
         l.innerHTML = SVG_PUTAR + '<span>Video</span>';
         kotak.appendChild(l);
+      } else if (item.jenis === 'pdf') {
+        const l = document.createElement('div');
+        l.className = 'lencana pdf';
+        l.textContent = 'PDF';
+        kotak.appendChild(l);
       }
       const c = document.createElement('div');
       c.className = 'centang';
@@ -397,6 +403,11 @@
     const a = albumAktif;
     bukaLembar(a.nama, [
       { teks: 'Pilih beberapa item', aksi: () => { if (isi.length) masukModePilih(); } },
+      { teks: 'Buat PDF dari foto…', aksi: () => {
+        if (!isi.some((i) => i.jenis === 'foto' && !i.pending)) return toast('Belum ada foto di album ini.');
+        masukModePilih();
+        toast('Pilih foto, lalu tekan ikon PDF di atas.');
+      } },
       { teks: 'Ganti nama album', aksi: () => gantiNama(a) },
       { teks: 'Buka folder di Drive', aksi: () => window.open('https://drive.google.com/drive/folders/' + encodeURIComponent(a.folderId), '_blank', 'noopener') },
       { teks: 'Hapus album', bahaya: true, aksi: () => hapusAlbum(a) }
@@ -564,6 +575,7 @@
     if (v) v.pause();
     el.penampilIsi.innerHTML = '';
 
+    if (item.jenis === 'pdf') return tampilkanPdf(item, token);
     if (item.jenis !== 'foto' && item.jenis !== 'video') {
       const box = document.createElement('div');
       box.className = 'muat-file';
@@ -787,6 +799,7 @@
    * (browser hanya mengizinkan menu Share dibuka langsung setelah ketukan).
    */
   async function bagikan(items) {
+    items = items.map((it) => (it && it.pending && penggantiTmp.get(it.id)) || it);
     if (!items.length) return;
     if (items.length > BATAS_BAGI) return toast('Maksimal ' + BATAS_BAGI + ' item sekali bagikan.', true);
     const semuaSiap = items.every((it) => cacheFile.has(it.id));
@@ -833,63 +846,94 @@
     return new File([blob], item.nama, { type: item.mime || blob.type || 'application/octet-stream' });
   }
 
-  /**
-   * Android/WhatsApp gagal kalau foto dan video dibagikan dalam satu kali Share
-   * (jenis file campuran). Jadi file dikelompokkan: foto dulu, lalu video, lalu lainnya,
-   * masing-masing dengan satu ketukan.
+  /*
+   * Batas Chrome (HP dan PC): satu kali Share maksimal 10 file dan total 50 MB.
+   * Lebih dari itu, Chrome menolak dengan "Permission denied". Jadi file dibagi
+   * menjadi beberapa kiriman: per jenis (foto, lalu video, lalu lainnya),
+   * masing-masing maksimal 10 file dan ±48 MB. File di atas 50 MB tidak bisa
+   * dibagikan langsung oleh browser, jadi diunduh untuk dikirim manual.
    */
-  function kelompokkanFile(files) {
-    const grup = { foto: [], video: [], lain: [] };
+  const BAGI_MAKS_FILE = 10;
+  const BAGI_MAKS_BYTE = 48 * 1024 * 1024;
+  const BAGI_BATAS_CHROME = 50 * 1024 * 1024;
+
+  function susunKiriman(files) {
+    const jenis = { foto: [], video: [], file: [] };
+    const terlaluBesar = [];
     files.forEach((f) => {
+      if (f.size > BAGI_BATAS_CHROME) { terlaluBesar.push(f); return; }
       const t = f.type || '';
-      if (t.indexOf('image/') === 0) grup.foto.push(f);
-      else if (t.indexOf('video/') === 0) grup.video.push(f);
-      else grup.lain.push(f);
+      (t.indexOf('image/') === 0 ? jenis.foto : t.indexOf('video/') === 0 ? jenis.video : jenis.file).push(f);
     });
-    return [
-      { nama: 'foto', files: grup.foto },
-      { nama: 'video', files: grup.video },
-      { nama: 'file', files: grup.lain }
-    ].filter((g) => g.files.length);
+    const kiriman = [];
+    Object.keys(jenis).forEach((nama) => {
+      let isiKiriman = [], byte = 0;
+      jenis[nama].forEach((f) => {
+        if (isiKiriman.length && (isiKiriman.length >= BAGI_MAKS_FILE || byte + f.size > BAGI_MAKS_BYTE)) {
+          kiriman.push({ nama: nama, files: isiKiriman });
+          isiKiriman = []; byte = 0;
+        }
+        isiKiriman.push(f); byte += f.size;
+      });
+      if (isiKiriman.length) kiriman.push({ nama: nama, files: isiKiriman });
+    });
+    return { kiriman: kiriman, terlaluBesar: terlaluBesar };
   }
 
   function bukaMenuBagi(files, items, cobaLangsung) {
-    const grup = kelompokkanFile(files);
-    bagikanGrup(grup, 0, items, cobaLangsung);
+    const susun = susunKiriman(files);
+    if (susun.terlaluBesar.length) {
+      cadanganUnduh(susun.terlaluBesar, true);
+      if (!susun.kiriman.length) return;
+      // Sisanya lewat dialog, karena ketukan tadi sudah dipakai untuk unduhan.
+      return mintaKiriman(susun.kiriman, 0, items, null);
+    }
+    bagikanKiriman(susun.kiriman, 0, items, cobaLangsung);
   }
 
-  function bagikanGrup(grup, i, items, cobaLangsung) {
-    const g = grup[i];
-    if (!g) { if (modePilih) keluarModePilih(); return; }
-    const lanjut = () => {
-      const berikut = grup[i + 1];
-      if (!berikut) { if (modePilih) keluarModePilih(); return; }
-      minta({
-        judul: 'Lanjut bagikan ' + berikut.files.length + ' ' + berikut.nama + '?',
-        teks: g.files.length + ' ' + g.nama + ' sudah dibagikan. WhatsApp tidak bisa menerima foto dan video dalam satu kali kirim, jadi ' +
-          berikut.nama + ' dikirim terpisah. Tekan Bagikan lalu pilih kontak yang sama.',
-        ok: 'Bagikan'
-      }, async () => { bagikanGrup(grup, i + 1, items); });
-    };
+  function labelKiriman(k) {
+    return k.files.length + ' ' + k.nama;
+  }
+
+  function mintaKiriman(kiriman, i, items, sebelumnya) {
+    const k = kiriman[i];
+    const sisa = kiriman.length - i;
+    minta({
+      judul: (sebelumnya ? 'Lanjut bagikan ' : 'Bagikan ') + labelKiriman(k) + '?',
+      teks: (sebelumnya ? labelKiriman(sebelumnya) + ' sudah dibagikan. ' : '') +
+        (sisa > 1 ? 'Masih ada ' + sisa + ' kiriman. ' : '') +
+        'Tekan Bagikan lalu pilih WhatsApp dan kontak yang sama.',
+      ok: 'Bagikan'
+    }, async () => { bagikanKiriman(kiriman, i, items); });
+  }
+
+  function bagikanKiriman(kiriman, i, items, cobaLangsung) {
+    const k = kiriman[i];
+    if (!k) { if (modePilih) keluarModePilih(); return; }
+    const lanjut = () => setTimeout(() => {
+      if (i + 1 < kiriman.length) mintaKiriman(kiriman, i + 1, items, k);
+      else if (modePilih) keluarModePilih();
+    }, 300);
     let data = null;
     try {
-      if (bisaBagiFile() && navigator.canShare({ files: g.files })) data = { files: g.files };
+      if (bisaBagiFile() && navigator.canShare({ files: k.files })) data = { files: k.files };
     } catch (e) { data = null; }
-    if (!data) { cadanganUnduh(g.files); setTimeout(lanjut, 600); return; }
+    if (!data) { cadanganUnduh(k.files); lanjut(); return; }
+    const adaKetukan = !navigator.userActivation || navigator.userActivation.isActive;
     navigator.share(data).then(lanjut).catch((e) => {
       if (e && e.name === 'AbortError') return;          // dibatalkan pengguna
-      if (e && e.name === 'NotAllowedError') {
-        if (cobaLangsung && i === 0) return mintaBagikan(grup.reduce((a, x) => a.concat(x.files), []), items);
-        return minta({ judul: 'Bagikan ' + g.files.length + ' ' + g.nama, teks: 'Tekan Bagikan lalu pilih WhatsApp.', ok: 'Bagikan' },
-          async () => { bagikanGrup(grup, i, items); });
+      if (e && e.name === 'NotAllowedError' && !adaKetukan) {
+        // Persiapan terlalu lama: minta satu ketukan lagi.
+        return mintaKiriman(kiriman, i, items, i > 0 ? kiriman[i - 1] : null);
       }
-      cadanganUnduh(g.files);
-      setTimeout(lanjut, 600);
+      // Ditolak perangkat (jenis/ukuran file): unduh saja supaya bisa dikirim manual.
+      cadanganUnduh(k.files);
+      lanjut();
     });
   }
 
   /** Perangkat tidak mendukung berbagi file: unduh dulu, kirim manual dari WhatsApp. */
-  function cadanganUnduh(files) {
+  function cadanganUnduh(files, karenaBesar) {
     files.forEach((f, i) => {
       setTimeout(() => {
         const url = URL.createObjectURL(f);
@@ -902,7 +946,9 @@
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       }, i * 400);
     });
-    toast('Perangkat ini belum bisa membagikan langsung. File diunduh ke folder Download, lalu kirim dari WhatsApp.', true);
+    toast(karenaBesar
+      ? files.length + ' file lebih dari 50 MB (batas browser untuk Bagikan). File diunduh ke folder Download, lalu kirim dari WhatsApp.'
+      : 'Perangkat ini belum bisa membagikan langsung. File diunduh ke folder Download, lalu kirim dari WhatsApp.', true);
   }
 
   $('tombolHapusSatu').addEventListener('click', () => { const it = isi[indexLihat]; if (it) { if (it.pending) return toast('Tunggu sampai unggahan selesai.'); hapusItem([it.id]); } });
@@ -942,6 +988,284 @@
     });
   })();
 
+  /* ============================ Jadikan PDF ============================ */
+
+  const KERTAS = { A4: [210, 297], F4: [215, 330] };   // mm
+  let pdfItems = [];
+  let pdfKertas = localStorage.getItem('ms_pdf_kertas') || 'A4';
+  let jsPdfSiap = null;
+
+  function muatJsPdf() {
+    if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+    if (!jsPdfSiap) {
+      jsPdfSiap = new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'jspdf.umd.min.js?v=4.2.1';
+        sc.onload = () => (window.jspdf && window.jspdf.jsPDF ? resolve(window.jspdf.jsPDF) : reject(new Error('Pembuat PDF tidak termuat.')));
+        sc.onerror = () => { jsPdfSiap = null; reject(new Error('File jspdf.umd.min.js belum ada di GitHub. Unggah file itu dulu.')); };
+        document.head.appendChild(sc);
+      });
+    }
+    return jsPdfSiap;
+  }
+
+  function bukaPdf(items) {
+    const foto = items.filter((i) => i.jenis === 'foto');
+    if (!foto.length) return toast('Pilih minimal satu foto. Video dan file lain tidak bisa dijadikan PDF.', true);
+    if (foto.length < items.length) toast((items.length - foto.length) + ' item bukan foto, dilewati.');
+    pdfItems = foto.slice();
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    $('pdfJudul').value = (albumAktif ? albumAktif.nama + ' ' : '') + p(d.getDate()) + '-' + p(d.getMonth() + 1) + '-' + d.getFullYear();
+    const adaCatatan = pdfItems.some((i) => (i.catatan || '').trim());
+    const cek = $('pdfCatatan');
+    cek.disabled = !adaCatatan;
+    cek.checked = adaCatatan;
+    cek.parentElement.classList.toggle('mati', !adaCatatan);
+    $('pdfCatatanLabel').textContent = adaCatatan
+      ? 'Cetak catatan AI di bawah gambar'
+      : 'Cetak catatan AI (belum ada foto yang punya catatan)';
+    setKertas(pdfKertas);
+    gambarDaftarPdf();
+    history.pushState({ layar: 'pdf' }, '');
+    el.layarPdf.hidden = false;
+  }
+
+  function setKertas(k) {
+    pdfKertas = k;
+    localStorage.setItem('ms_pdf_kertas', k);
+    $$('#pdfKertas button').forEach((b) => b.classList.toggle('aktif', b.dataset.nilai === k));
+  }
+  $$('#pdfKertas button').forEach((b) => b.addEventListener('click', () => setKertas(b.dataset.nilai)));
+
+  const SVG_NAIK = '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>';
+  const SVG_TURUN = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
+  const SVG_SILANG = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+  function gambarDaftarPdf() {
+    const ol = $('pdfDaftar');
+    ol.innerHTML = '';
+    $('pdfJumlah').textContent = '(' + pdfItems.length + ' halaman)';
+    pdfItems.forEach((it, i) => {
+      const li = document.createElement('li');
+      const no = document.createElement('span');
+      no.className = 'no';
+      no.textContent = i + 1;
+      const img = document.createElement('img');
+      img.alt = '';
+      if (it.thumb) img.src = it.thumb;
+      const nm = document.createElement('div');
+      nm.className = 'nm';
+      const n1 = document.createElement('div');
+      n1.textContent = it.nama;
+      const n2 = document.createElement('div');
+      n2.className = 'redup';
+      n2.textContent = (it.catatan || '').trim() ? 'Ada catatan AI' : formatUkuran(it.ukuran);
+      nm.append(n1, n2);
+      const tombol = (svg, label, mati, fn) => {
+        const b = document.createElement('button');
+        b.className = 'ikon';
+        b.type = 'button';
+        b.setAttribute('aria-label', label);
+        b.innerHTML = svg;
+        b.disabled = mati;
+        b.addEventListener('click', fn);
+        return b;
+      };
+      li.append(no, img, nm,
+        tombol(SVG_NAIK, 'Naikkan', i === 0, () => { pindahUrutan(i, -1); }),
+        tombol(SVG_TURUN, 'Turunkan', i === pdfItems.length - 1, () => { pindahUrutan(i, 1); }),
+        tombol(SVG_SILANG, 'Keluarkan', pdfItems.length === 1, () => { pdfItems.splice(i, 1); gambarDaftarPdf(); }));
+      ol.appendChild(li);
+    });
+  }
+
+  function pindahUrutan(i, arah) {
+    const j = i + arah;
+    if (j < 0 || j >= pdfItems.length) return;
+    const t = pdfItems[i]; pdfItems[i] = pdfItems[j]; pdfItems[j] = t;
+    gambarDaftarPdf();
+  }
+
+  /** Teks untuk huruf standar PDF (Helvetica): ganti tanda kutip pintar, buang emoji/huruf di luar Latin-1. */
+  function teksPdf(t) {
+    return String(t || '')
+      .replace(/[\u2018\u2019\u201A\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u2033]/g, '"')
+      .replace(/[\u2013\u2014\u2212]/g, '-').replace(/\u2026/g, '...').replace(/[\u2022\u25CF\u25AA]/g, '-')
+      .replace(/\r\n?/g, '\n').replace(/\t/g, '    ')
+      .replace(/[^\n\u0020-\u007E\u00A0-\u00FF]/g, '')
+      .replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '');
+  }
+
+  async function buatPdf() {
+    const tombol = $('tombolBuatPdf');
+    if (tombol.disabled) return;
+    const judul = $('pdfJudul').value.trim() || 'MiniStudio';
+    const pakaiCatatan = $('pdfCatatan').checked && !$('pdfCatatan').disabled;
+    const items = pdfItems.slice();
+    const album = albumAktif;
+    if (!items.length || !album) return;
+    tombol.disabled = true;
+    const label = (t) => { tombol.textContent = t; };
+    try {
+      label('Menyiapkan…');
+      const JsPDF = await muatJsPdf();
+      const [W, H] = KERTAS[pdfKertas];
+      const M = 12;                       // margin
+      const doc = new JsPDF({ unit: 'mm', format: [W, H], orientation: 'portrait', compress: true });
+      doc.setProperties({ title: teksPdf(judul), creator: 'MiniStudio' });
+      let thumb = '';
+
+      for (let i = 0; i < items.length; i++) {
+        label('Membuat halaman ' + (i + 1) + ' dari ' + items.length + '…');
+        const f = await ambilFile(items[i]);
+        const img = await muatGambar(f.blob);
+        const kanvas = gambarKeKanvas(img, 2000);
+        URL.revokeObjectURL(img.src);
+        const data = kanvas.toDataURL('image/jpeg', 0.85);
+        if (i > 0) doc.addPage([W, H], 'portrait');
+
+        let atas = M;
+        if (i === 0) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(16);
+          const baris = doc.splitTextToSize(teksPdf(judul), W - 2 * M).slice(0, 2);
+          doc.text(baris, M, M + 6);
+          atas = M + 6 + baris.length * 7;
+          doc.setDrawColor(200);
+          doc.line(M, atas - 3, W - M, atas - 3);
+        }
+        const bawah = H - M - 4;          // sisakan tempat nomor halaman
+
+        let catatanBaris = [];
+        if (pakaiCatatan && (items[i].catatan || '').trim()) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(10);
+          catatanBaris = doc.splitTextToSize(teksPdf(items[i].catatan).trim(), W - 2 * M);
+          const maks = Math.floor((bawah - atas) * 0.45 / 4.6);
+          if (catatanBaris.length > maks) catatanBaris = catatanBaris.slice(0, maks - 1).concat(['...']);
+        }
+        const tinggiCatatan = catatanBaris.length ? catatanBaris.length * 4.6 + 5 : 0;
+
+        // Gambar dipaskan ke kotak yang tersedia, rasio tetap.
+        const kotakW = W - 2 * M;
+        const kotakH = bawah - atas - tinggiCatatan;
+        const rasio = kanvas.width / kanvas.height;
+        let w = kotakW, h = kotakW / rasio;
+        if (h > kotakH) { h = kotakH; w = kotakH * rasio; }
+        const x = (W - w) / 2;
+        const y = atas + (catatanBaris.length ? 0 : (kotakH - h) / 2);
+        doc.addImage(data, 'JPEG', x, y, w, h, undefined, 'FAST');
+
+        if (catatanBaris.length) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(10);
+          doc.setTextColor(40);
+          doc.text(catatanBaris, M, y + h + 6);
+          doc.setTextColor(0);
+        }
+        if (i === 0) thumb = thumbHalaman(kanvas, W, H, x, y, w, h);
+      }
+
+      // Nomor halaman
+      const n = doc.getNumberOfPages();
+      for (let i = 1; i <= n; i++) {
+        doc.setPage(i);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(120);
+        doc.text(teksPdf(judul).slice(0, 60) + '  -  ' + i + '/' + n, W / 2, H - M / 2 - 1, { align: 'center' });
+      }
+
+      label('Menyimpan…');
+      const blob = doc.output('blob');
+      const namaFile = judul.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) + '.pdf';
+      const file = new File([blob], namaFile, { type: 'application/pdf' });
+
+      // Tutup layar PDF dulu (tunggu navigasi selesai supaya dialog berikut tidak ikut tertutup).
+      await new Promise((r) => { window.addEventListener('popstate', () => setTimeout(r, 60), { once: true }); history.back(); });
+      keluarModePilih();
+      const baru = antreUnggah([file], album, false, { thumb: thumb });
+      const item = baru[0];
+      minta({
+        judul: 'PDF jadi (' + n + ' halaman, ' + formatUkuran(file.size) + ')',
+        teks: 'PDF sedang disimpan ke album "' + album.nama + '". Mau langsung dibagikan, misalnya ke WhatsApp?' +
+          (file.size > 50 * 1024 * 1024 ? ' File di atas 50 MB akan diunduh dulu, lalu kirim manual.' : ''),
+        ok: 'Bagikan'
+      }, async () => { if (item) bagikan([item]); });
+    } catch (e) {
+      tanganiError(e);
+    } finally {
+      tombol.disabled = false;
+      tombol.textContent = 'Buat PDF';
+    }
+  }
+
+  /** Thumbnail kecil halaman pertama (kertas putih + foto). */
+  function thumbHalaman(kanvas, W, H, x, y, w, h) {
+    try {
+      const s = SISI_THUMB / H;
+      const c = document.createElement('canvas');
+      c.width = Math.round(W * s);
+      c.height = SISI_THUMB;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.fillStyle = '#d1d5db';
+      ctx.fillRect(12 * s, 12 * s, (W - 24) * s * 0.6, 4 * s);
+      ctx.drawImage(kanvas, x * s, y * s, w * s, h * s);
+      return c.toDataURL('image/jpeg', 0.75);
+    } catch (e) { return ''; }
+  }
+
+  async function tampilkanPdf(item, token) {
+    el.penampilIsi.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'pdf-kotak';
+    if (item.thumb) {
+      const t = document.createElement('img');
+      t.src = item.thumb;
+      t.alt = '';
+      box.appendChild(t);
+    }
+    const p = document.createElement('p');
+    p.textContent = 'Membuka PDF…';
+    box.appendChild(p);
+    el.penampilIsi.appendChild(box);
+    try {
+      const f = await ambilFile(item);
+      if (token !== tokenLihat) return;
+      const layarLebar = window.matchMedia('(hover: hover) and (min-width: 700px)').matches;
+      if (layarLebar) {
+        el.penampilIsi.innerHTML = '';
+        const fr = document.createElement('iframe');
+        fr.className = 'pdf-pratinjau';
+        fr.title = item.nama;
+        fr.src = f.url;
+        el.penampilIsi.appendChild(fr);
+      } else {
+        p.textContent = '';
+        const b = document.createElement('button');
+        b.className = 'tombol utama';
+        b.textContent = 'Buka PDF';
+        b.addEventListener('click', () => window.open(f.url, '_blank'));
+        box.appendChild(b);
+      }
+    } catch (e) {
+      if (token !== tokenLihat) return;
+      p.textContent = e.message;
+      if (e.kodeSalah) tanganiError(e);
+    }
+  }
+
+  $('tombolPdfPilih').addEventListener('click', () => {
+    if (!dipilih.size) return toast('Pilih foto dulu.');
+    // Urutan awal = urutan foto diketuk saat memilih.
+    bukaPdf(Array.from(dipilih).map((id) => isi.find((i) => i.id === id)).filter(Boolean));
+  });
+  $('tombolTutupPdf').addEventListener('click', () => history.back());
+  $('tombolBuatPdf').addEventListener('click', buatPdf);
+
   /* ============================== Unggah ============================== */
 
   function menuTambahIsi() {
@@ -972,7 +1296,9 @@
 
   function sedangMengunggah() { return pekerjaUnggah > 0 || antrian.length > 0; }
 
-  function antreUnggah(files, album, dariKamera) {
+  function antreUnggah(files, album, dariKamera, opsi) {
+    opsi = opsi || {};
+    const baru = [];
     files.forEach((file) => {
       const mime = file.type || tebakMime(file.name);
       const jenis = mime.indexOf('image/') === 0 ? 'foto' : mime.indexOf('video/') === 0 ? 'video' : 'file';
@@ -983,7 +1309,10 @@
       };
       const f = simpanMemori(item.id, file);
       if (jenis === 'foto') item.thumb = f.url;   // tampil seketika, diganti thumbnail kecil sebentar lagi
-      const tugas = { file: file, album: album, dariKamera: dariKamera, item: item, terkirim: 0, ukuran: file.size };
+      if (opsi.thumb) item.thumb = opsi.thumb;
+      if (mime === 'application/pdf') item.jenis = 'pdf';
+      baru.push(item);
+      const tugas = { file: file, album: album, dariKamera: dariKamera, item: item, terkirim: 0, ukuran: file.size, thumbAwal: opsi.thumb || '' };
       tugasUnggah.set(item.id, tugas);
       antrian.push(tugas);
       stat.total++;
@@ -993,6 +1322,7 @@
     if (albumAktif && albumAktif.id === album.id) gambarIsi();
     perbaruiPanel();
     while (pekerjaUnggah < UNGGAH_PARALEL && antrian.length) jalankanPekerja();
+    return baru;
   }
 
   async function jalankanPekerja() {
@@ -1090,6 +1420,7 @@
     it.progres = 0.02;
     perbaruiKotak(it);
     const siap = await siapkanFile(t.file, t.dariKamera);
+    if (!siap.thumb && t.thumbAwal) siap.thumb = t.thumbAwal;
     const blob = siap.blob;
     const total = blob.size;
     it.nama = siap.nama;
@@ -1145,8 +1476,11 @@
     selesaiUnggah(t, hasil.item, blob);
   }
 
+  const penggantiTmp = new Map();   // id sementara -> item asli setelah unggahan selesai
+
   function selesaiUnggah(t, item, blob) {
     const tmpId = t.item.id;
+    penggantiTmp.set(tmpId, item);
     tugasUnggah.delete(tmpId);
     const m = cacheFile.get(tmpId);
     if (m) { cacheFile.delete(tmpId); cacheFile.set(item.id, m); }
@@ -1481,6 +1815,8 @@
   window.addEventListener('popstate', (ev) => {
     const st = ev.state || { layar: 'album' };
     tutupLembar();
+    if (st.layar !== 'pdf') el.layarPdf.hidden = true;
+    if (st.layar === 'pdf') { history.back(); return; }
     if (!el.dialog.hidden) el.dialogBatal.click();
     if (st.layar === 'album') {
       tutupPenampilTampilan();
