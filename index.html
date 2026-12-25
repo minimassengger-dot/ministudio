@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=5.0.0">
+  <link rel="stylesheet" href="style.css?v=6.0.0">
 </head>
 <body>
 
@@ -51,12 +51,16 @@
 
     <div class="cari">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="inputCari" type="search" placeholder="Cari album" autocomplete="off">
+      <input id="inputCari" type="search" placeholder="Cari album, produk, label…" autocomplete="off">
     </div>
 
+    <section id="hasilCari" class="hasil-cari" hidden>
+      <p class="hasil-judul" id="hasilCariJudul">Foto di semua album</p>
+      <div id="hasilCariGrid" class="grid-isi"></div>
+    </section>
     <main id="daftarAlbum" class="grid" aria-live="polite"></main>
     <p id="kosong" class="kosong" hidden>Belum ada album.<br>Tekan <b>+ Album</b> untuk membuat yang pertama.</p>
-    <p id="tidakKetemu" class="kosong" hidden>Tidak ada album dengan nama itu.</p>
+    <p id="tidakKetemu" class="kosong kecil" hidden>Tidak ada album dengan nama itu.</p>
 
     <button class="fab" id="tombolTambah">+ Album</button>
   </section>
@@ -87,6 +91,9 @@
         <button class="ikon" id="tombolPilihSemua" aria-label="Pilih semua" title="Pilih semua">
           <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>
         </button>
+        <button class="ikon" id="tombolCapPilih" aria-label="Harga dan watermark" title="Harga &amp; watermark">
+          <svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>
+        </button>
         <button class="ikon" id="tombolPdfPilih" aria-label="Jadikan PDF" title="Jadikan PDF">
           <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg>
         </button>
@@ -104,7 +111,7 @@
 
     <div class="cari">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="inputCariIsi" type="search" placeholder="Cari foto / video" autocomplete="off">
+      <input id="inputCariIsi" type="search" placeholder="Cari nama, produk, label…" autocomplete="off">
     </div>
 
     <main id="daftarIsi" class="grid-isi" aria-live="polite"></main>
@@ -132,6 +139,7 @@
     <button class="penampil-nav kanan" id="tombolSesudah" aria-label="Berikutnya">
       <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
     </button>
+    <div class="penampil-produk" id="penampilProduk" hidden></div>
     <div class="penampil-catatan" id="penampilCatatan" hidden>
       <div class="catatan-atas">
         <span>Catatan AI</span>
@@ -144,16 +152,25 @@
       <button class="penampil-aksi aksen" id="tombolAiSatu">
         <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>AI</span>
       </button>
+      <button class="penampil-aksi" id="tombolEditSatu">
+        <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg><span>Edit</span>
+      </button>
       <button class="penampil-aksi" id="tombolBagikanSatu">
         <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg><span>Bagikan</span>
       </button>
-      <button class="penampil-aksi" id="tombolUnduh">
+      <button class="penampil-aksi" id="tombolProdukSatu">
+        <svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg><span>Produk</span>
+      </button>
+      <button class="penampil-aksi hp-saja" id="tombolLainnyaSatu">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>Lainnya</span>
+      </button>
+      <button class="penampil-aksi lebar-saja" id="tombolUnduh">
         <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Simpan</span>
       </button>
-      <button class="penampil-aksi" id="tombolPindahSatu">
+      <button class="penampil-aksi lebar-saja" id="tombolPindahSatu">
         <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/><path d="M12 13h6M15 10l3 3-3 3"/></svg><span>Pindah/Salin</span>
       </button>
-      <button class="penampil-aksi" id="tombolHapusSatu">
+      <button class="penampil-aksi lebar-saja" id="tombolHapusSatu">
         <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Hapus</span>
       </button>
     </footer>
@@ -227,6 +244,88 @@
   </div>
   <input type="file" id="pilihHasilAi" accept="image/*" multiple hidden>
 
+  <!-- ===== Editor foto ===== -->
+  <section id="editor" class="editor" hidden>
+    <header class="editor-atas">
+      <button class="ikon" id="edTutup" aria-label="Batal" title="Batal"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <span class="editor-judul">Edit foto</span>
+      <button class="ikon" id="edUndo" aria-label="Urungkan" title="Urungkan"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button class="tombol utama kecil" id="edSimpan">Simpan</button>
+    </header>
+    <div class="editor-kanvas" id="edArea"><canvas id="edKanvas"></canvas></div>
+    <div class="editor-panel" id="edPanel"></div>
+    <nav class="editor-alat" id="edAlat">
+      <button data-alat="potong"><svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg><span>Potong</span></button>
+      <button data-alat="putar"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg><span>Putar</span></button>
+      <button data-alat="atur"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span>Atur</span></button>
+      <button data-alat="coret"><svg viewBox="0 0 24 24"><path d="M4 20c4-1 5-6 9-8s5-6 7-8"/></svg><span>Coret</span></button>
+      <button data-alat="panah"><svg viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9"/></svg><span>Panah</span></button>
+      <button data-alat="teks"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M9 19h6"/></svg><span>Teks</span></button>
+    </nav>
+  </section>
+
+  <!-- ===== Harga & watermark ===== -->
+  <section id="layarCap" class="layar-pdf" hidden>
+    <header class="atas">
+      <button class="ikon" id="capTutup" aria-label="Kembali" title="Kembali"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 class="judul-isi">Harga &amp; watermark</h1>
+    </header>
+    <div class="cap-isi">
+      <canvas id="capPratinjau" class="cap-pratinjau"></canvas>
+      <div class="pdf-form">
+        <label for="capToko">Nama toko / watermark</label>
+        <input id="capToko" type="text" maxlength="40" placeholder="mis. Toko Mainan Teng">
+        <label for="capTambahan">Teks tambahan (opsional)</label>
+        <input id="capTambahan" type="text" maxlength="40" placeholder="mis. Ready stock · Bisa COD">
+        <div class="cap-baris">
+          <button type="button" class="tombol" id="capLogoPilih">Pilih logo</button>
+          <button type="button" class="tombol" id="capLogoHapus" hidden>Hapus logo</button>
+          <img id="capLogoPrev" alt="" hidden>
+        </div>
+        <label>Posisi harga</label>
+        <div class="pilihan-seg" id="capPosisi">
+          <button type="button" data-nilai="kiri-bawah">Kiri bawah</button>
+          <button type="button" data-nilai="kanan-bawah">Kanan bawah</button>
+          <button type="button" data-nilai="kanan-atas">Kanan atas</button>
+        </div>
+        <label>Ukuran hasil</label>
+        <div class="pilihan-seg" id="capUkuran">
+          <button type="button" data-nilai="asli">Sesuai foto</button>
+          <button type="button" data-nilai="status">Status WA (9:16)</button>
+          <button type="button" data-nilai="kotak">Kotak (1:1)</button>
+        </div>
+        <label>Harga per foto <span class="redup">(kosongkan kalau tanpa harga)</span></label>
+      </div>
+      <ol id="capDaftar" class="pdf-daftar cap-daftar"></ol>
+    </div>
+    <div class="pdf-bawah">
+      <button class="tombol utama lebar" id="capBuat">Buat foto</button>
+    </div>
+  </section>
+  <input type="file" id="capLogoFile" accept="image/*" hidden>
+
+  <!-- ===== Lembar data produk ===== -->
+  <div id="lembarProduk" class="lembar-latar" hidden>
+    <form class="lembar lembar-ai" id="formProduk" autocomplete="off">
+      <div class="ai-atas">
+        <img id="prThumb" alt="">
+        <div><h2>Data produk</h2><div class="redup" id="prNamaFile"></div></div>
+        <button type="button" class="ikon" id="prTutup" aria-label="Tutup"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <label for="prNama">Nama produk</label>
+      <input id="prNama" type="text" maxlength="100" placeholder="mis. Mobil remote kontrol">
+      <div class="dua-kolom">
+        <div><label for="prHarga">Harga (Rp)</label><input id="prHarga" type="text" inputmode="numeric" placeholder="mis. 75.000"></div>
+        <div><label for="prStok">Stok</label><input id="prStok" type="number" inputmode="numeric" min="0" placeholder="mis. 12"></div>
+      </div>
+      <label for="prLabel">Label <span class="redup">(pisahkan dengan koma)</span></label>
+      <input id="prLabel" type="text" maxlength="200" placeholder="mis. mainan, anak, promo">
+      <div id="prSaranLabel" class="saran-label"></div>
+      <p class="pesan-error" id="prError"></p>
+      <button type="submit" class="tombol utama lebar" id="prSimpan">Simpan</button>
+    </form>
+  </div>
+
   <!-- ===== Panel unggahan ===== -->
   <div id="panelUnggah" class="panel-unggah" hidden>
     <div class="panel-unggah-atas">
@@ -270,6 +369,6 @@
   <div id="memuat" class="memuat" hidden><span></span></div>
 
   <script src="config.js"></script>
-  <script src="app.js?v=5.0.0"></script>
+  <script src="app.js?v=6.0.0"></script>
 </body>
 </html>

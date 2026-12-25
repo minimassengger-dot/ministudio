@@ -456,3 +456,90 @@ label { display: block; font-size: 14px; color: var(--redup); margin: 14px 0 6px
 .catatan-atas span { flex: 1; }
 .tombol.kecil { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
 .catatan-isi { overflow: auto; white-space: pre-wrap; font-size: 14px; margin-top: 6px; user-select: text; -webkit-user-select: text; }
+
+/* =================== 6.0: footer penampil =================== */
+.penampil-bawah { gap: 2px; }
+.penampil-aksi { flex: 1; min-width: 0; padding: 6px 2px; }
+.penampil-aksi span { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.penampil-aksi.lebar-saja { display: none; }
+@media (min-width: 700px) {
+  .penampil-aksi.lebar-saja { display: flex; }
+  .penampil-aksi.hp-saja { display: none; }
+}
+.penampil-produk {
+  background: rgba(17,24,39,.95); border-top: 1px solid var(--garis);
+  padding: 8px 12px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+}
+.penampil-produk b { font-size: 15px; }
+.penampil-produk .harga { color: var(--aksen); font-weight: 700; }
+.chip { display: inline-block; background: var(--kartu-2); border-radius: 999px; padding: 2px 9px; font-size: 12px; color: #d1d5db; }
+
+/* ----- lencana harga di grid ----- */
+.isi .lencana-harga {
+  position: absolute; left: 4px; top: 4px;
+  background: rgba(245,158,11,.95); color: #111827;
+  border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800;
+}
+.isi .lencana-album {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 6px 4px;
+  font-size: 11px; color: #e5e7eb; background: linear-gradient(transparent, rgba(0,0,0,.8));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hasil-cari { padding: 0 0 12px; }
+.hasil-judul { margin: 0 16px 8px; color: var(--redup); font-size: 14px; }
+.hasil-cari .grid-isi { padding-bottom: 8px; }
+
+/* =================== Editor =================== */
+.editor {
+  position: fixed; inset: 0; z-index: 16; background: #000;
+  display: flex; flex-direction: column; user-select: none; -webkit-user-select: none;
+}
+.editor-atas {
+  display: flex; align-items: center; gap: 6px;
+  padding: calc(6px + var(--aman-atas)) 8px 6px; background: #0b0f19;
+}
+.editor-judul { flex: 1; font-weight: 700; }
+.editor-kanvas { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; touch-action: none; }
+.editor-kanvas canvas { position: absolute; touch-action: none; }
+.editor-panel { background: #0b0f19; padding: 8px 12px; min-height: 52px; border-top: 1px solid #1f2937; }
+.editor-panel:empty { display: none; }
+.editor-panel .baris { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.editor-panel .baris span { width: 74px; font-size: 13px; color: var(--redup); }
+.editor-panel input[type=range] { flex: 1; accent-color: var(--aksen); padding: 0; border: 0; background: transparent; }
+.editor-panel .nilai { width: 36px; text-align: right; font-size: 13px; }
+.editor-panel .tombol { padding: 8px 12px; font-size: 14px; }
+.editor-panel .pil { display: flex; gap: 6px; flex-wrap: wrap; }
+.editor-panel .pil button {
+  border: 1px solid var(--garis); background: var(--kartu-2); color: var(--teks);
+  border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.editor-panel .pil button.aktif { background: var(--aksen); color: var(--aksen-teks); border-color: var(--aksen); }
+.warna { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #374151; cursor: pointer; padding: 0; }
+.warna.aktif { border-color: #fff; box-shadow: 0 0 0 2px var(--aksen); }
+.editor-alat {
+  display: flex; justify-content: space-around; background: #0b0f19;
+  padding: 4px 4px calc(6px + var(--aman-bawah)); border-top: 1px solid #1f2937;
+}
+.editor-alat button {
+  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  border: 0; background: transparent; color: var(--redup); font: inherit; font-size: 11.5px; padding: 6px 2px; border-radius: 10px; cursor: pointer;
+}
+.editor-alat button.aktif { color: var(--aksen); background: #111827; }
+
+/* =================== Harga & watermark =================== */
+.cap-isi { flex: 1; overflow: auto; padding-bottom: 8px; }
+.cap-pratinjau { display: block; margin: 0 auto 6px; max-width: calc(100% - 32px); max-height: 36vh; border-radius: 10px; background: #111; }
+.cap-baris { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.cap-baris img { width: 40px; height: 40px; object-fit: contain; background: #fff; border-radius: 6px; }
+.pilihan-seg button { font-size: 13px; padding: 9px 4px; }
+.cap-daftar input { width: 120px; padding: 8px 10px; }
+
+/* =================== Produk =================== */
+.dua-kolom { display: flex; gap: 10px; }
+.dua-kolom > div { flex: 1; min-width: 0; }
+.saran-label { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.saran-label button { border: 1px solid var(--garis); background: var(--kartu-2); color: var(--teks); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.lembar-ai input { margin: 0; }
+.tautan.sorot { color: var(--aksen); font-weight: 600; }
+.centang-baris.mati { opacity: .5; }
+.kosong.kecil { padding-top: 12px; font-size: 13px; }
