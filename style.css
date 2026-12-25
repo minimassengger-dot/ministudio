@@ -413,3 +413,46 @@ label { display: block; font-size: 14px; color: var(--redup); margin: 14px 0 6px
 .penampil-isi .pdf-kotak { text-align: center; padding: 20px; color: var(--redup); }
 .penampil-isi .pdf-kotak img { max-width: 60vw; max-height: 50vh; display: block; margin: 0 auto 14px; box-shadow: 0 4px 20px rgba(0,0,0,.6); }
 .isi .lencana.pdf { background: #b91c1c; }
+
+/* =================== 5.0: Kirim ke AI =================== */
+.penampil-aksi.aksen { color: var(--aksen); }
+.lembar-ai {
+  max-height: 92vh; overflow: auto;
+  padding: 12px 16px calc(14px + var(--aman-bawah));
+}
+.ai-atas { display: flex; align-items: center; gap: 12px; }
+.ai-atas > div { flex: 1; min-width: 0; }
+.ai-atas h2 { font-size: 18px; }
+.ai-atas .redup { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-atas img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--kartu-2); }
+.lembar-ai select, .lembar-ai textarea {
+  width: 100%; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid var(--garis); background: var(--kartu-2); color: var(--teks);
+  font: inherit; outline: none;
+}
+.lembar-ai select:focus, .lembar-ai textarea:focus { border-color: var(--aksen); }
+.lembar-ai textarea { margin-top: 8px; resize: vertical; font-size: 15px; line-height: 1.4; }
+.ai-info { font-size: 13px; color: var(--redup); margin: 6px 2px 0; }
+.ai-info.peringatan { color: #fcd34d; }
+.tautan {
+  display: block; margin: 8px auto 0; border: 0; background: transparent;
+  color: var(--redup); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer;
+}
+.ai-hasil { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--garis); }
+.ai-subjudul { margin: 0 0 8px; font-weight: 700; }
+.ai-dua { display: flex; gap: 8px; }
+.ai-dua .tombol { flex: 1; padding: 12px 8px; font-size: 14px; }
+#aiTempelArea { margin-top: 8px; }
+#aiTempelArea .ai-dua { margin-top: 8px; }
+.ai-hasil.sorot .ai-dua .tombol:not(.utama) { outline: 2px solid var(--aksen); }
+
+.penampil-catatan {
+  background: rgba(17,24,39,.95);
+  border-top: 1px solid var(--garis);
+  padding: 8px 12px;
+  max-height: 28vh; display: flex; flex-direction: column;
+}
+.catatan-atas { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--aksen); font-weight: 700; }
+.catatan-atas span { flex: 1; }
+.tombol.kecil { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+.catatan-isi { overflow: auto; white-space: pre-wrap; font-size: 14px; margin-top: 6px; user-select: text; -webkit-user-select: text; }

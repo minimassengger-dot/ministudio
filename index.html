@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=4.0.0">
+  <link rel="stylesheet" href="style.css?v=5.0.0">
 </head>
 <body>
 
@@ -132,7 +132,18 @@
     <button class="penampil-nav kanan" id="tombolSesudah" aria-label="Berikutnya">
       <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
     </button>
+    <div class="penampil-catatan" id="penampilCatatan" hidden>
+      <div class="catatan-atas">
+        <span>Catatan AI</span>
+        <button type="button" class="tombol kecil" id="tombolSalinCatatan">Salin</button>
+        <button type="button" class="tombol kecil" id="tombolUbahCatatan">Ubah</button>
+      </div>
+      <div class="catatan-isi" id="penampilCatatanIsi"></div>
+    </div>
     <footer class="penampil-bawah">
+      <button class="penampil-aksi aksen" id="tombolAiSatu">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>AI</span>
+      </button>
       <button class="penampil-aksi" id="tombolBagikanSatu">
         <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg><span>Bagikan</span>
       </button>
@@ -172,6 +183,49 @@
       <button class="tombol utama lebar" id="tombolBuatPdf">Buat PDF</button>
     </div>
   </section>
+
+  <!-- ===== Lembar Kirim ke AI ===== -->
+  <div id="lembarAi" class="lembar-latar" hidden>
+    <div class="lembar lembar-ai" role="dialog" aria-labelledby="aiJudul">
+      <div class="ai-atas">
+        <img id="aiThumb" alt="">
+        <div>
+          <h2 id="aiJudul">Kirim ke AI</h2>
+          <div class="redup" id="aiNamaFile"></div>
+        </div>
+        <button class="ikon" id="tombolTutupAi" aria-label="Tutup"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <label for="aiPilih">AI</label>
+      <select id="aiPilih">
+        <option value="claude">Claude</option>
+        <option value="qwen">Qwen</option>
+        <option value="grok">Grok</option>
+        <option value="chatgpt">ChatGPT</option>
+      </select>
+      <p class="ai-info" id="aiInfo"></p>
+      <label for="aiPerintah">Perintah</label>
+      <select id="aiPerintah"></select>
+      <textarea id="aiTeks" rows="4" placeholder="Tulis perintah untuk AI"></textarea>
+      <button type="button" class="tombol utama lebar" id="tombolKirimAi">Kirim ke AI</button>
+      <button type="button" class="tautan" id="tombolBukaAi">Buka aplikasi AI saja</button>
+
+      <div class="ai-hasil">
+        <p class="ai-subjudul">Hasil dari AI</p>
+        <div class="ai-dua">
+          <button type="button" class="tombol" id="tombolTempelAi">Tempel Hasil AI</button>
+          <button type="button" class="tombol" id="tombolGambarAi">Masukkan gambar hasil</button>
+        </div>
+        <div id="aiTempelArea" hidden>
+          <textarea id="aiHasil" rows="6" placeholder="Tekan lama di sini lalu pilih Tempel"></textarea>
+          <div class="ai-dua">
+            <button type="button" class="tombol" id="tombolBatalTempel">Batal</button>
+            <button type="button" class="tombol utama" id="tombolSimpanCatatan">Simpan catatan</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <input type="file" id="pilihHasilAi" accept="image/*" multiple hidden>
 
   <!-- ===== Panel unggahan ===== -->
   <div id="panelUnggah" class="panel-unggah" hidden>
@@ -216,6 +270,6 @@
   <div id="memuat" class="memuat" hidden><span></span></div>
 
   <script src="config.js"></script>
-  <script src="app.js?v=4.0.0"></script>
+  <script src="app.js?v=5.0.0"></script>
 </body>
 </html>

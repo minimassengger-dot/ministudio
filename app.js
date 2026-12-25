@@ -1,8 +1,8 @@
-/* MiniStudio — frontend (tahap 4: album + ambil foto/video + isi album + bagikan + PDF) */
+/* MiniStudio — frontend (album, foto/video, bagikan, PDF, kirim ke AI) */
 (function () {
   'use strict';
 
-  const VERSI = '4.0.0';
+  const VERSI = '5.0.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 8 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const BATAS_SEKALI_KIRIM = 8 * 1024 * 1024; // file sekecil ini dikirim dalam satu permintaan
@@ -568,6 +568,7 @@
     const token = ++tokenLihat;
     el.penampilNama.textContent = item.nama;
     el.penampilInfo.textContent = [formatTanggal(item.dibuat), formatUkuran(item.ukuran)].filter(Boolean).join(' · ');
+    tampilkanCatatan(item);
     $('tombolSebelum').hidden = indexLihat <= 0;
     $('tombolSesudah').hidden = indexLihat >= isi.length - 1;
 
@@ -1266,6 +1267,262 @@
   $('tombolTutupPdf').addEventListener('click', () => history.back());
   $('tombolBuatPdf').addEventListener('click', buatPdf);
 
+  /* ============================ Kirim ke AI ============================ */
+  /*
+   * Tanpa API: perintah disalin ke clipboard, lalu menu Share HP dibuka berisi
+   * foto + perintah. Anda memilih aplikasi AI-nya di menu itu (web app tidak
+   * boleh memilihkan aplikasi tujuan). Jawaban AI ditempel kembali sebagai
+   * catatan, dan gambar hasil edit dimasukkan kembali ke album.
+   */
+  const AI = {
+    claude: { nama: 'Claude', url: 'https://claude.ai/new', edit: false,
+      info: 'Claude bisa membaca, menjelaskan dan menulis tentang foto (teks, deskripsi, ringkasan). Claude tidak bisa mengedit atau membuat gambar.' },
+    qwen: { nama: 'Qwen', url: 'https://chat.qwen.ai/', edit: true,
+      info: 'Qwen bisa mengedit gambar dan menjawab dengan teks. Kalau diminta memilih mode, pilih Image Edit.' },
+    grok: { nama: 'Grok', url: 'https://grok.com/', edit: true,
+      info: 'Grok bisa mengedit gambar dan menjawab dengan teks.' },
+    chatgpt: { nama: 'ChatGPT', url: 'https://chatgpt.com/', edit: true,
+      info: 'ChatGPT bisa mengedit gambar dan menjawab dengan teks. Di akun gratis, jumlah edit gambar per hari dibatasi.' }
+  };
+
+  const PERINTAH = [
+    { grup: 'Edit gambar', id: 'latar-putih', nama: 'Hapus latar → putih polos', edit: true,
+      teks: 'Edit foto ini: hapus latar belakangnya dan ganti dengan latar putih polos. Jangan ubah produknya (bentuk, warna, tulisan, ukuran). Berikan hasilnya sebagai gambar.' },
+    { grup: 'Edit gambar', id: 'perjelas', nama: 'Perjelas foto (terang, tajam)', edit: true,
+      teks: 'Edit foto ini: buat lebih terang dan tajam, warna lebih alami, kurangi noise dan blur. Jangan ubah isi fotonya. Berikan hasilnya sebagai gambar.' },
+    { grup: 'Edit gambar', id: 'katalog', nama: 'Jadikan foto katalog', edit: true,
+      teks: 'Edit foto ini menjadi foto katalog produk yang profesional: latar bersih, pencahayaan studio, bayangan lembut. Produknya harus tetap sama persis. Berikan hasilnya sebagai gambar.' },
+    { grup: 'Edit gambar', id: 'hapus-objek', nama: 'Hapus benda / tulisan', edit: true,
+      teks: 'Edit foto ini: hapus [tulis benda atau tulisan yang mau dihapus] dan isi bagian itu supaya terlihat alami. Bagian lain jangan diubah. Berikan hasilnya sebagai gambar.' },
+    { grup: 'Edit gambar', id: 'scan', nama: 'Rapikan foto dokumen (seperti scan)', edit: true,
+      teks: 'Edit foto dokumen ini supaya seperti hasil scan: luruskan, potong tepinya, latar putih bersih, tulisan hitam jelas. Berikan hasilnya sebagai gambar.' },
+    { grup: 'Teks', id: 'baca-teks', nama: 'Baca teks', edit: false,
+      teks: 'Baca semua teks di gambar ini dan tuliskan ulang persis apa adanya, rapi per baris. Jangan tambahkan penjelasan.' },
+    { grup: 'Teks', id: 'deskripsi', nama: 'Deskripsi produk', edit: false,
+      teks: 'Buatkan deskripsi produk dari foto ini dalam bahasa Indonesia untuk dijual di WhatsApp/marketplace: nama produk, 3-5 keunggulan, bahan/ukuran kalau terlihat, dan satu kalimat ajakan membeli. Singkat dan menarik.' },
+    { grup: 'Teks', id: 'ringkas', nama: 'Ringkas dokumen', edit: false,
+      teks: 'Ringkas isi dokumen di gambar ini dalam bahasa Indonesia: poin-poin penting, serta tanggal, angka dan nama yang disebut.' },
+    { grup: 'Teks', id: 'sendiri', nama: 'Ketik sendiri…', edit: false, teks: '' }
+  ];
+
+  let itemAi = null;
+  const elAi = {
+    lembar: $('lembarAi'), pilih: $('aiPilih'), info: $('aiInfo'), perintah: $('aiPerintah'), teks: $('aiTeks'),
+    tempelArea: $('aiTempelArea'), hasil: $('aiHasil'), kotakHasil: document.querySelector('.ai-hasil')
+  };
+
+  (function isiPerintah() {
+    let grupEl = null, grupNama = '';
+    PERINTAH.forEach((p) => {
+      if (p.grup !== grupNama) {
+        grupNama = p.grup;
+        grupEl = document.createElement('optgroup');
+        grupEl.label = p.grup;
+        elAi.perintah.appendChild(grupEl);
+      }
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.nama;
+      grupEl.appendChild(o);
+    });
+  })();
+
+  function perintahAktif() { return PERINTAH.find((p) => p.id === elAi.perintah.value) || PERINTAH[0]; }
+
+  function perbaruiInfoAi() {
+    const ai = AI[elAi.pilih.value] || AI.chatgpt;
+    const p = perintahAktif();
+    const tidakBisa = p.edit && !ai.edit;
+    elAi.info.textContent = tidakBisa
+      ? '⚠️ ' + ai.nama + ' tidak bisa mengedit gambar. Pilih Qwen, Grok atau ChatGPT untuk perintah ini, atau pilih perintah di bagian Teks.'
+      : ai.info;
+    elAi.info.classList.toggle('peringatan', tidakBisa);
+  }
+
+  function bukaAi(item) {
+    if (!item) return;
+    if (item.jenis !== 'foto') return toast('Kirim ke AI hanya untuk foto.');
+    itemAi = item;
+    $('aiThumb').src = item.thumb || '';
+    $('aiNamaFile').textContent = item.nama;
+    elAi.pilih.value = localStorage.getItem('ms_ai') || 'chatgpt';
+    const pid = localStorage.getItem('ms_ai_perintah') || 'latar-putih';
+    elAi.perintah.value = PERINTAH.some((p) => p.id === pid) ? pid : 'latar-putih';
+    const simpanan = localStorage.getItem('ms_ai_teks_' + elAi.perintah.value);
+    elAi.teks.value = simpanan !== null ? simpanan : perintahAktif().teks;
+    elAi.tempelArea.hidden = true;
+    elAi.kotakHasil.classList.remove('sorot');
+    perbaruiInfoAi();
+    elAi.lembar.hidden = false;
+    ambilFile(item).catch(() => {});   // siapkan foto lebih dulu supaya Kirim langsung jalan
+  }
+  function tutupAi() { elAi.lembar.hidden = true; }
+
+  elAi.pilih.addEventListener('change', () => { localStorage.setItem('ms_ai', elAi.pilih.value); perbaruiInfoAi(); });
+  elAi.perintah.addEventListener('change', () => {
+    localStorage.setItem('ms_ai_perintah', elAi.perintah.value);
+    const simpanan = localStorage.getItem('ms_ai_teks_' + elAi.perintah.value);
+    elAi.teks.value = simpanan !== null ? simpanan : perintahAktif().teks;
+    perbaruiInfoAi();
+    if (elAi.perintah.value === 'sendiri') elAi.teks.focus();
+  });
+  // Perintah yang Anda ubah diingat untuk pilihan itu.
+  elAi.teks.addEventListener('input', () => localStorage.setItem('ms_ai_teks_' + elAi.perintah.value, elAi.teks.value));
+  elAi.lembar.addEventListener('click', (ev) => { if (ev.target === elAi.lembar) tutupAi(); });
+  $('tombolTutupAi').addEventListener('click', tutupAi);
+
+  function salinTeks(t) {
+    let berhasil = false;
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = t;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      berhasil = document.execCommand('copy');
+      ta.remove();
+    } catch (e) { /* lanjut ke cara modern */ }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(() => {});
+    return berhasil || !!navigator.clipboard;
+  }
+
+  function kirimKeAi() {
+    const item = itemAi;
+    if (!item) return;
+    const teks = elAi.teks.value.trim();
+    if (!teks) { elAi.teks.focus(); return toast('Tulis perintahnya dulu.'); }
+    if (teks.includes('[tulis')) { elAi.teks.focus(); return toast('Ganti bagian [tulis …] dengan yang Anda maksud.', true); }
+    const ai = AI[elAi.pilih.value] || AI.chatgpt;
+    salinTeks(teks);
+    const siap = cacheFile.get(item.id);
+    if (siap) return bukaShareAi(item, siap.blob, teks, ai);
+    toast('Menyiapkan foto…');
+    ambilFile(item).then((f) => {
+      el.toast.hidden = true;
+      if (navigator.userActivation && navigator.userActivation.isActive) return bukaShareAi(item, f.blob, teks, ai);
+      minta({ judul: 'Foto siap', teks: 'Tekan Kirim, lalu pilih ' + ai.nama + ' di menu yang muncul.', ok: 'Kirim' },
+        async () => { bukaShareAi(item, f.blob, teks, ai); });
+    }).catch(tanganiError);
+  }
+
+  function bukaShareAi(item, blob, teks, ai) {
+    const file = keFile(item, blob);
+    const sesudah = () => {
+      elAi.kotakHasil.classList.add('sorot');
+      toast('Perintah sudah disalin. Kalau teksnya tidak ikut masuk di ' + ai.nama + ', tekan lama kolom chat lalu Tempel.');
+    };
+    let data = null;
+    try {
+      if (bisaBagiFile() && navigator.canShare({ files: [file], text: teks })) data = { files: [file], text: teks };
+      else if (bisaBagiFile() && navigator.canShare({ files: [file] })) data = { files: [file] };
+    } catch (e) { data = null; }
+    if (!data) {
+      cadanganUnduh([file]);
+      setTimeout(() => window.open(ai.url, '_blank', 'noopener'), 800);
+      return sesudah();
+    }
+    navigator.share(data).then(sesudah).catch((e) => {
+      if (e && e.name === 'AbortError') return;
+      if (data.text) {
+        // Sebagian aplikasi menolak foto + teks sekaligus: coba foto saja (perintah sudah di clipboard).
+        return minta({ judul: 'Kirim foto saja?', teks: 'Perintahnya sudah disalin. Setelah ' + ai.nama + ' terbuka, tempel perintahnya di kolom chat.', ok: 'Kirim' },
+          async () => { navigator.share({ files: [file] }).then(sesudah).catch(() => {}); });
+      }
+      toast('Menu Share tidak bisa dibuka: ' + (e && e.message || 'gagal'), true);
+    });
+  }
+
+  $('tombolAiSatu').addEventListener('click', () => {
+    const it = isi[indexLihat];
+    if (!it) return;
+    bukaAi(it);
+  });
+  $('tombolKirimAi').addEventListener('click', kirimKeAi);
+  $('tombolBukaAi').addEventListener('click', () => {
+    const ai = AI[elAi.pilih.value] || AI.chatgpt;
+    if (elAi.teks.value.trim()) salinTeks(elAi.teks.value.trim());
+    window.open(ai.url, '_blank', 'noopener');
+  });
+
+  /* ----- hasil AI: teks jadi catatan ----- */
+
+  $('tombolTempelAi').addEventListener('click', async () => {
+    if (!itemAi) return;
+    elAi.tempelArea.hidden = false;
+    elAi.hasil.value = itemAi.catatan || '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        const t = (await navigator.clipboard.readText()).trim();
+        if (t && t !== elAi.teks.value.trim()) elAi.hasil.value = t;
+      }
+    } catch (e) { /* tidak diizinkan: tempel manual */ }
+    elAi.hasil.focus();
+    if (!elAi.hasil.value) toast('Tekan lama kotak di bawah, lalu pilih Tempel.');
+  });
+  $('tombolBatalTempel').addEventListener('click', () => { elAi.tempelArea.hidden = true; });
+  $('tombolSimpanCatatan').addEventListener('click', async () => {
+    const item = itemAi;
+    if (!item) return;
+    if (item.pending) return toast('Tunggu sampai foto selesai diunggah.');
+    const b = $('tombolSimpanCatatan');
+    b.disabled = true;
+    try {
+      const hasil = await api('simpanCatatan', { id: item.id, catatan: elAi.hasil.value.trim() });
+      item.catatan = hasil.catatan;
+      elAi.tempelArea.hidden = true;
+      tutupAi();
+      if (!el.penampil.hidden && isi[indexLihat] === item) tampilkanCatatan(item);
+      toast(item.catatan ? 'Catatan AI tersimpan di foto ini.' : 'Catatan dihapus.');
+    } catch (e) {
+      tanganiError(e);
+    } finally {
+      b.disabled = false;
+    }
+  });
+
+  /* ----- hasil AI: gambar hasil edit masuk ke album ----- */
+
+  $('tombolGambarAi').addEventListener('click', () => {
+    if (!itemAi) return;
+    toast('Pilih gambar hasil AI yang sudah Anda simpan ke galeri.');
+    $('pilihHasilAi').click();
+  });
+  $('pilihHasilAi').addEventListener('change', () => {
+    const input = $('pilihHasilAi');
+    const files = Array.from(input.files || []);
+    input.value = '';
+    if (!files.length || !itemAi) return;
+    const album = albums.find((a) => a.id === itemAi.albumId) || albumAktif;
+    if (!album) return;
+    const ai = AI[elAi.pilih.value] || AI.chatgpt;
+    const dasar = itemAi.nama.replace(/\.[^.]+$/, '');
+    tutupAi();
+    files.forEach((f, i) => {
+      antreUnggah([f], album, false, { nama: dasar + ' - ' + ai.nama + (files.length > 1 ? ' ' + (i + 1) : '') });
+    });
+    toast('Gambar hasil ' + ai.nama + ' sedang disimpan ke album "' + album.nama + '". Foto aslinya tetap ada.');
+  });
+
+  /* ----- catatan di penampil ----- */
+
+  function tampilkanCatatan(item) {
+    const ada = item && (item.catatan || '').trim();
+    $('penampilCatatan').hidden = !ada;
+    $('penampilCatatanIsi').textContent = ada ? item.catatan : '';
+  }
+  $('tombolSalinCatatan').addEventListener('click', () => {
+    const it = isi[indexLihat];
+    if (it && it.catatan) { salinTeks(it.catatan); toast('Catatan disalin.'); }
+  });
+  $('tombolUbahCatatan').addEventListener('click', () => {
+    const it = isi[indexLihat];
+    if (!it) return;
+    bukaAi(it);
+    elAi.tempelArea.hidden = false;
+    elAi.hasil.value = it.catatan || '';
+  });
+
   /* ============================== Unggah ============================== */
 
   function menuTambahIsi() {
@@ -1312,7 +1569,7 @@
       if (opsi.thumb) item.thumb = opsi.thumb;
       if (mime === 'application/pdf') item.jenis = 'pdf';
       baru.push(item);
-      const tugas = { file: file, album: album, dariKamera: dariKamera, item: item, terkirim: 0, ukuran: file.size, thumbAwal: opsi.thumb || '' };
+      const tugas = { file: file, album: album, dariKamera: dariKamera, item: item, terkirim: 0, ukuran: file.size, thumbAwal: opsi.thumb || '', namaPaksa: opsi.nama || '' };
       tugasUnggah.set(item.id, tugas);
       antrian.push(tugas);
       stat.total++;
@@ -1421,6 +1678,7 @@
     perbaruiKotak(it);
     const siap = await siapkanFile(t.file, t.dariKamera);
     if (!siap.thumb && t.thumbAwal) siap.thumb = t.thumbAwal;
+    if (t.namaPaksa) siap.nama = t.namaPaksa + '.' + ((siap.nama.split('.').pop() || ekstensiDariMime(siap.mime)).toLowerCase());
     const blob = siap.blob;
     const total = blob.size;
     it.nama = siap.nama;
@@ -1816,6 +2074,7 @@
     const st = ev.state || { layar: 'album' };
     tutupLembar();
     if (st.layar !== 'pdf') el.layarPdf.hidden = true;
+    $('lembarAi').hidden = true;
     if (st.layar === 'pdf') { history.back(); return; }
     if (!el.dialog.hidden) el.dialogBatal.click();
     if (st.layar === 'album') {
@@ -1834,9 +2093,11 @@
     if (ev.key === 'Escape') {
       if (!el.dialog.hidden) el.dialogBatal.click();
       else if (!el.lembar.hidden) tutupLembar();
+      else if (!$('lembarAi').hidden) $('lembarAi').hidden = true;
       else if (!el.penampil.hidden) history.back();
       else if (modePilih) keluarModePilih();
-    } else if (!el.penampil.hidden && el.dialog.hidden && el.lembar.hidden) {
+    } else if (!el.penampil.hidden && el.dialog.hidden && el.lembar.hidden && $('lembarAi').hidden &&
+      !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.tagName) || '')) {
       if (ev.key === 'ArrowLeft') geserPenampil(-1);
       if (ev.key === 'ArrowRight') geserPenampil(1);
     }
