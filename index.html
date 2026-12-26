@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=6.4.1">
+  <link rel="stylesheet" href="style.css?v=6.5.0">
 </head>
 <body>
 
@@ -91,12 +91,7 @@
         <button class="ikon" id="tombolPilihSemua" aria-label="Pilih semua" title="Pilih semua">
           <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>
         </button>
-        <button class="ikon" id="tombolCapPilih" aria-label="Harga dan watermark" title="Harga &amp; watermark">
-          <svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>
-        </button>
-        <button class="ikon" id="tombolPdfPilih" aria-label="Jadikan PDF" title="Jadikan PDF">
-          <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg>
-        </button>
+        <button class="tombol utama kecil" id="tombolBuatPilih" title="Foto siap jual, katalog, kolase, PDF">Buat</button>
         <button class="ikon" id="tombolBagikanPilih" aria-label="Bagikan" title="Bagikan (WhatsApp, dll.)">
           <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg>
         </button>
@@ -270,11 +265,13 @@
   <section id="layarCap" class="layar-pdf" hidden>
     <header class="atas">
       <button class="ikon" id="capTutup" aria-label="Kembali" title="Kembali"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <h1 class="judul-isi">Harga &amp; watermark</h1>
+      <h1 class="judul-isi" id="capJudul">Harga &amp; watermark</h1>
     </header>
     <div class="cap-isi">
       <canvas id="capPratinjau" class="cap-pratinjau"></canvas>
+      <p id="capStatus" class="cap-status" role="status" hidden></p>
       <div class="pdf-form">
+        <label class="centang-baris"><input type="checkbox" id="capLatar"> <span>Latar putih otomatis</span></label>
         <label for="capToko">Nama toko / watermark</label>
         <input id="capToko" type="text" maxlength="40" placeholder="mis. Toko Mainan Teng">
         <label for="capTambahan">Teks tambahan (opsional)</label>
@@ -305,6 +302,83 @@
     </div>
   </section>
   <input type="file" id="capLogoFile" accept="image/*" hidden>
+
+  <!-- ===== Katalog produk ===== -->
+  <section id="layarKatalog" class="layar-pdf" hidden>
+    <header class="atas">
+      <button class="ikon" id="katTutup" aria-label="Kembali" title="Kembali"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 class="judul-isi">Katalog produk</h1>
+    </header>
+    <div class="cap-isi">
+      <div class="pdf-form">
+        <label for="katJudul">Judul katalog</label>
+        <input id="katJudul" type="text" maxlength="60" placeholder="mis. Katalog Mainan">
+        <label for="katToko">Nama toko</label>
+        <input id="katToko" type="text" maxlength="40" placeholder="mis. Toko Mainan Teng">
+        <label for="katWa">Nomor WhatsApp <span class="redup">(opsional)</span></label>
+        <input id="katWa" type="tel" inputmode="tel" maxlength="20" placeholder="mis. 0812 3456 7890">
+        <label>Barang per halaman</label>
+        <div class="pilihan-seg" id="katIsi">
+          <button type="button" data-nilai="4">4</button>
+          <button type="button" data-nilai="6">6</button>
+          <button type="button" data-nilai="9">9</button>
+          <button type="button" data-nilai="12">12</button>
+        </div>
+        <label>Ukuran kertas</label>
+        <div class="pilihan-seg" id="katKertas">
+          <button type="button" data-nilai="A4">A4</button>
+          <button type="button" data-nilai="F4">F4</button>
+        </div>
+        <label class="centang-baris"><input type="checkbox" id="katStok"> <span>Tampilkan stok</span></label>
+        <label>Isi katalog <span class="redup" id="katJumlah"></span></label>
+      </div>
+      <ol id="katDaftar" class="pdf-daftar kat-daftar"></ol>
+    </div>
+    <div class="pdf-bawah">
+      <button class="tombol utama lebar" id="katBuat">Buat katalog</button>
+    </div>
+  </section>
+
+  <!-- ===== Kolase ===== -->
+  <section id="layarKolase" class="layar-pdf" hidden>
+    <header class="atas">
+      <button class="ikon" id="kolTutup" aria-label="Kembali" title="Kembali"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 class="judul-isi">Gabung foto</h1>
+    </header>
+    <div class="cap-isi">
+      <canvas id="kolPratinjau" class="cap-pratinjau kolase-kanvas"></canvas>
+      <p id="kolStatus" class="cap-status" role="status"></p>
+      <div class="pdf-form">
+        <label>Susunan</label>
+        <div class="kolase-susun" id="kolSusun"></div>
+        <label>Ukuran hasil</label>
+        <div class="pilihan-seg" id="kolUkuran">
+          <button type="button" data-nilai="status">Status WA (9:16)</button>
+          <button type="button" data-nilai="kotak">Kotak (1:1)</button>
+          <button type="button" data-nilai="datar">Mendatar (4:3)</button>
+        </div>
+        <label>Foto di dalam kotak</label>
+        <div class="pilihan-seg" id="kolMuat">
+          <button type="button" data-nilai="penuh">Penuhi kotak</button>
+          <button type="button" data-nilai="utuh">Tampil utuh</button>
+        </div>
+        <label>Warna garis</label>
+        <div class="pilihan-seg" id="kolWarna">
+          <button type="button" data-nilai="#ffffff">Putih</button>
+          <button type="button" data-nilai="#111111">Hitam</button>
+        </div>
+        <label for="kolJarak">Tebal garis</label>
+        <input id="kolJarak" class="bar-geser" type="range" min="0" max="5" step="0.5">
+        <label class="centang-baris"><input type="checkbox" id="kolHarga"> <span id="kolHargaTeks">Tampilkan harga</span></label>
+        <label class="centang-baris"><input type="checkbox" id="kolToko"> <span id="kolTokoTeks">Tampilkan nama toko dan logo</span></label>
+        <label>Urutan foto</label>
+      </div>
+      <ol id="kolDaftar" class="pdf-daftar cap-daftar"></ol>
+    </div>
+    <div class="pdf-bawah">
+      <button class="tombol utama lebar" id="kolBuat">Simpan kolase</button>
+    </div>
+  </section>
 
   <!-- ===== Lembar data produk ===== -->
   <div id="lembarProduk" class="lembar-latar" hidden>
@@ -374,6 +448,6 @@
   <div id="memuat" class="memuat" hidden><span></span></div>
 
   <script src="config.js"></script>
-  <script src="app.js?v=6.4.1"></script>
+  <script src="app.js?v=6.5.0"></script>
 </body>
 </html>

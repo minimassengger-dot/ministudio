@@ -557,3 +557,20 @@ body.seret #layarIsi::after { content: 'Lepaskan file di sini untuk mengunggah';
 .isi .lencana.audio { top: 6px; bottom: auto; }
 .latar-status { font-size: 13px; color: var(--redup); margin: 2px 0 6px; }
 .editor-alat { overflow-x: auto; }
+
+/* =================== 6.5.0: foto siap jual, katalog, kolase =================== */
+/* Di atas penampil foto (15), karena layar ini juga bisa dibuka dari menu Lainnya. */
+.layar-pdf { z-index: 16; }
+.cap-status { margin: 0 16px 6px; text-align: center; font-size: 13px; color: var(--redup); }
+#tombolBuatPilih { padding: 8px 14px; font-size: 15px; align-self: center; }
+.bar-geser { width: 100%; padding: 0; accent-color: var(--aksen); }
+.kat-daftar input { padding: 7px 10px; font-size: 14px; }
+.kat-daftar .nm { display: flex; flex-direction: column; gap: 5px; }
+.kat-daftar .naik-turun { display: flex; flex-direction: column; }
+.kat-daftar .naik-turun .ikon { height: 32px; }
+.kolase-kanvas { touch-action: none; cursor: grab; }
+.kolase-susun { display: flex; gap: 8px; }
+.kolase-susun button { width: 54px; height: 54px; padding: 6px; border-radius: 10px; border: 1px solid var(--garis); background: var(--kartu-2); color: var(--redup); cursor: pointer; }
+.kolase-susun button.aktif { border-color: var(--aksen); color: var(--aksen); }
+.kolase-susun svg { width: 100%; height: 100%; stroke: none; fill: currentColor; }
+#jumlahPilih { font-size: 14px; line-height: 1.15; white-space: normal; }

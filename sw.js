@@ -1,8 +1,8 @@
 /* MiniStudio — service worker: simpan tampilan supaya cepat dibuka dan bisa dipasang di layar utama.
    Naikkan VERSI_CACHE setiap kali file tampilan diperbarui. */
-const VERSI_CACHE = 'ministudio-v6.4.1';
+const VERSI_CACHE = 'ministudio-v6.5.0';
 const FILE_TAMPILAN = [
-  './', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'app.js', 'latar-worker.js', 'config.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png'
 ];
 
