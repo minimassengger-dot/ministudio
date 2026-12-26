@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=6.0.0">
+  <link rel="stylesheet" href="style.css?v=6.2.0">
 </head>
 <body>
 
@@ -224,6 +224,7 @@
       <select id="aiPerintah"></select>
       <textarea id="aiTeks" rows="4" placeholder="Tulis perintah untuk AI"></textarea>
       <button type="button" class="tombol utama lebar" id="tombolKirimAi">Kirim ke AI</button>
+      <label class="centang-baris ai-langsung"><input type="checkbox" id="aiLangsung"> <span id="aiLangsungTeks">Langsung buka aplikasinya (tanpa menu Share)</span></label>
       <button type="button" class="tautan" id="tombolBukaAi">Buka aplikasi AI saja</button>
 
       <div class="ai-hasil">
@@ -341,6 +342,7 @@
   <input type="file" id="pilihFoto" accept="image/*" capture="environment" hidden>
   <input type="file" id="pilihVideo" accept="video/*" capture="environment" hidden>
   <input type="file" id="pilihGaleri" accept="image/*,video/*" multiple hidden>
+  <input type="file" id="pilihAudio" accept="audio/*,video/mp4,.mp3,.m4a,.wav,.ogg,.aac,.flac,.mp4" multiple hidden>
 
   <!-- ===== Lembar menu bawah ===== -->
   <div id="lembar" class="lembar-latar" hidden>
@@ -369,6 +371,6 @@
   <div id="memuat" class="memuat" hidden><span></span></div>
 
   <script src="config.js"></script>
-  <script src="app.js?v=6.0.0"></script>
+  <script src="app.js?v=6.2.0"></script>
 </body>
 </html>

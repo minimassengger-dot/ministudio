@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const VERSI = '6.0.0';
+  const VERSI = '6.2.0';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 8 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const BATAS_SEKALI_KIRIM = 8 * 1024 * 1024; // file sekecil ini dikirim dalam satu permintaan
@@ -190,6 +190,7 @@
   const SVG_ALBUM = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>';
   const SVG_VIDEO = '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>';
   const SVG_FILE = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>';
+  const SVG_MUSIK = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const SVG_PUTAR = '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>';
   const SVG_CENTANG = '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>';
   const SVG_TITIK = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>';
@@ -325,7 +326,7 @@
     const a = albumAktif;
     if (!a) return;
     try {
-      const data = await api('daftarIsi', { albumId: a.id });
+      const data = rapikanJenis(await api('daftarIsi', { albumId: a.id }));
       if (albumAktif !== a) return;
       isi = itemTertunda(a.id).concat(data);
       a.jumlah = data.length;
@@ -340,6 +341,16 @@
       tanganiError(e);
       if (albumAktif === a) gambarIsi();
     }
+  }
+
+  // Jenis dari mime. Server versi lama menandai audio sebagai 'file'.
+  function jenisDariMime(mime) {
+    mime = String(mime || '');
+    return mime.indexOf('image/') === 0 ? 'foto' : mime.indexOf('video/') === 0 ? 'video' : mime.indexOf('audio/') === 0 ? 'audio' : mime === 'application/pdf' ? 'pdf' : 'file';
+  }
+  function rapikanJenis(daftar) {
+    daftar.forEach((i) => { if (i.jenis === 'file' && String(i.mime || '').indexOf('audio/') === 0) i.jenis = 'audio'; });
+    return daftar;
   }
 
   function isiTampil() {
@@ -370,7 +381,8 @@
         img.src = item.thumb;
         kotak.appendChild(img);
       } else {
-        kotak.innerHTML = item.jenis === 'video' ? SVG_VIDEO : item.jenis === 'foto' ? SVG_ALBUM : SVG_FILE;
+        kotak.innerHTML = item.jenis === 'video' ? SVG_VIDEO : item.jenis === 'foto' ? SVG_ALBUM : item.jenis === 'audio' ? SVG_MUSIK : SVG_FILE;
+        if (item.jenis === 'audio') kotak.classList.add('audio');
         const nm = document.createElement('div');
         nm.className = 'nama-file';
         nm.textContent = item.nama;
@@ -380,6 +392,11 @@
         const l = document.createElement('div');
         l.className = 'lencana';
         l.innerHTML = SVG_PUTAR + '<span>Video</span>';
+        kotak.appendChild(l);
+      } else if (item.jenis === 'audio') {
+        const l = document.createElement('div');
+        l.className = 'lencana audio';
+        l.textContent = 'Audio';
         kotak.appendChild(l);
       } else if (item.jenis === 'pdf') {
         const l = document.createElement('div');
@@ -574,8 +591,7 @@
 
   function tutupPenampilTampilan() {
     tokenLihat++;
-    const v = el.penampilIsi.querySelector('video');
-    if (v) v.pause();
+    el.penampilIsi.querySelectorAll('video, audio').forEach((m) => m.pause());
     el.penampilIsi.innerHTML = '';
     el.penampil.hidden = true;
   }
@@ -588,6 +604,7 @@
     el.penampilInfo.textContent = [formatTanggal(item.dibuat), formatUkuran(item.ukuran)].filter(Boolean).join(' · ');
     tampilkanCatatan(item);
     tampilkanProduk(item);
+    $('tombolAiSatu').hidden = $('tombolEditSatu').hidden = item.jenis !== 'foto';
     $('tombolSebelum').hidden = indexLihat <= 0;
     $('tombolSesudah').hidden = indexLihat >= isi.length - 1;
 
@@ -596,7 +613,7 @@
     el.penampilIsi.innerHTML = '';
 
     if (item.jenis === 'pdf') return tampilkanPdf(item, token);
-    if (item.jenis !== 'foto' && item.jenis !== 'video') {
+    if (item.jenis !== 'foto' && item.jenis !== 'video' && item.jenis !== 'audio') {
       const box = document.createElement('div');
       box.className = 'muat-file';
       box.innerHTML = SVG_FILE;
@@ -617,7 +634,7 @@
       t.style.width = '100%';
       el.penampilIsi.appendChild(t);
     } else {
-      muat.innerHTML = '<p>Membuka ' + (item.jenis === 'video' ? 'video' : 'foto') + '…</p><div class="bar"><span></span></div>';
+      muat.innerHTML = '<p>Membuka ' + ({ video: 'video', audio: 'audio' }[item.jenis] || 'foto') + '…</p><div class="bar"><span></span></div>';
       el.penampilIsi.appendChild(muat);
     }
 
@@ -629,7 +646,24 @@
       if (token !== tokenLihat) return;
       siapkanDiam([isi[indexLihat + 1], isi[indexLihat - 1]], 10 * 1024 * 1024);
       el.penampilIsi.innerHTML = '';
-      if (item.jenis === 'video') {
+      if (item.jenis === 'audio') {
+        const box = document.createElement('div');
+        box.className = 'pemutar-audio';
+        box.innerHTML = SVG_MUSIK;
+        const nm = document.createElement('p');
+        nm.textContent = item.nama.replace(/\.[^.]+$/, '');
+        const au = document.createElement('audio');
+        au.src = f.url;
+        au.controls = true;
+        au.autoplay = true;
+        // Lagu selesai: lanjut ke audio berikutnya di album.
+        au.addEventListener('ended', () => {
+          const n = isi[indexLihat + 1];
+          if (n && n.jenis === 'audio' && !el.penampil.hidden) geserPenampil(1);
+        });
+        box.append(nm, au);
+        el.penampilIsi.appendChild(box);
+      } else if (item.jenis === 'video') {
         const vid = document.createElement('video');
         vid.src = f.url;
         vid.controls = true;
@@ -1356,6 +1390,11 @@
     const ai = AI[elAi.pilih.value] || AI.chatgpt;
     $('tombolBukaAi').textContent = 'Cara cepat: simpan foto + buka ' + ai.nama;
     $('tombolBukaAi').classList.toggle('sorot', elAi.pilih.value === 'qwen');
+    const langsung = aiLangsung(elAi.pilih.value);
+    $('aiLangsung').checked = langsung;
+    $('aiLangsungTeks').textContent = 'Langsung buka ' + ai.nama + ' (tanpa menu Share)';
+    $('tombolKirimAi').textContent = langsung ? 'Buka ' + ai.nama + ' sekarang' : 'Kirim ke AI';
+    $('tombolBukaAi').hidden = langsung;
     const p = perintahAktif();
     const tidakBisa = p.edit && !ai.edit;
     elAi.info.textContent = tidakBisa
@@ -1412,7 +1451,22 @@
     return berhasil || !!navigator.clipboard;
   }
 
+  // Pilihan "langsung buka" disimpan per AI. Qwen tidak muncul di menu Share, jadi bawaannya langsung.
+  function aiLangsung(kunci) {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem('ms_ai_langsung') || '{}'); } catch (e) { s = {}; }
+    return kunci in s ? !!s[kunci] : kunci === 'qwen';
+  }
+  $('aiLangsung').addEventListener('change', () => {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem('ms_ai_langsung') || '{}'); } catch (e) { s = {}; }
+    s[elAi.pilih.value] = $('aiLangsung').checked;
+    localStorage.setItem('ms_ai_langsung', JSON.stringify(s));
+    perbaruiInfoAi();
+  });
+
   function kirimKeAi() {
+    if (aiLangsung(elAi.pilih.value)) return caraCepatAi();
     const item = itemAi;
     if (!item) return;
     const teks = elAi.teks.value.trim();
@@ -1583,7 +1637,7 @@
       simpanKeHp(item.nama, blob);
       elAi.kotakHasil.classList.add('sorot');
       setTimeout(() => bukaAplikasiAi(kunci), 350);
-      toast('Foto disimpan ke HP dan perintah disalin. Di ' + ai.nama + ': tekan tombol foto/+, pilih foto terbaru, lalu tekan lama kolom chat → Tempel.');
+      toast('Foto disimpan dan perintah disalin. Di ' + ai.nama + ': tekan + → pilih foto paling atas → tekan lama kolom chat → Tempel → Kirim.');
     };
     const siap = cacheFile.get(item.id);
     if (siap) return jalan(siap.blob);
@@ -1732,7 +1786,7 @@
   async function cariSemua(q) {
     const nomor = ++nomorCari;
     try {
-      const hasil = await api('cariSemua', { q: q });
+      const hasil = rapikanJenis(await api('cariSemua', { q: q }));
       if (nomor !== nomorCari || el.inputCari.value.trim() !== q) return;
       $('hasilCari').hidden = false;
       $('hasilCariJudul').textContent = hasil.length ? hasil.length + (hasil.length >= 60 ? '+' : '') + ' foto cocok di semua album' : 'Tidak ada foto yang cocok';
@@ -1742,7 +1796,7 @@
         const k = document.createElement('div');
         k.className = 'isi';
         if (it.thumb) { const img = document.createElement('img'); img.src = it.thumb; img.alt = ''; img.loading = 'lazy'; k.appendChild(img); }
-        else k.innerHTML = it.jenis === 'video' ? SVG_VIDEO : SVG_FILE;
+        else k.innerHTML = it.jenis === 'video' ? SVG_VIDEO : it.jenis === 'audio' ? SVG_MUSIK : SVG_FILE;
         if (adaHarga(it)) { const h = document.createElement('div'); h.className = 'lencana-harga'; h.textContent = rupiahPendek(it.harga); k.appendChild(h); }
         const l = document.createElement('div');
         l.className = 'lencana-album';
@@ -2458,17 +2512,35 @@
     bukaLembar('Tambah ke "' + albumAktif.nama + '"', [
       { teks: '📷  Ambil foto', aksi: () => el.pilihFoto.click() },
       { teks: '🎥  Rekam video', aksi: () => el.pilihVideo.click() },
-      { teks: '🖼️  Pilih dari galeri', aksi: () => el.pilihGaleri.click() }
+      { teks: '🖼️  Pilih dari galeri', aksi: () => el.pilihGaleri.click() },
+      { teks: '🎵  Pilih musik / audio (MP3, MP4)', aksi: () => $('pilihAudio').click() }
     ]);
   }
 
-  [el.pilihFoto, el.pilihVideo, el.pilihGaleri].forEach((input) => {
+  [el.pilihFoto, el.pilihVideo, el.pilihGaleri, $('pilihAudio')].forEach((input) => {
     input.addEventListener('change', () => {
       const files = Array.from(input.files || []);
-      const dariKamera = input !== el.pilihGaleri;
+      const dariKamera = input === el.pilihFoto || input === el.pilihVideo;
       input.value = '';
       if (files.length && albumAktif) antreUnggah(files, albumAktif, dariKamera);
     });
+  });
+
+  // Di PC: seret file dari folder (Explorer) ke layar album untuk mengunggah.
+  let hitungSeret = 0;
+  const adaFile = (ev) => ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', (ev) => {
+    if (!adaFile(ev) || !albumAktif || el.layarIsi.hidden) return;
+    ev.preventDefault(); hitungSeret++; document.body.classList.add('seret');
+  });
+  window.addEventListener('dragover', (ev) => { if (adaFile(ev)) ev.preventDefault(); });
+  window.addEventListener('dragleave', () => { hitungSeret = Math.max(0, hitungSeret - 1); if (!hitungSeret) document.body.classList.remove('seret'); });
+  window.addEventListener('drop', (ev) => {
+    if (!adaFile(ev)) return;
+    ev.preventDefault(); hitungSeret = 0; document.body.classList.remove('seret');
+    if (!albumAktif || el.layarIsi.hidden) return toast('Buka albumnya dulu, lalu seret file ke sini.');
+    const files = Array.from(ev.dataTransfer.files || []);
+    if (files.length) antreUnggah(files, albumAktif, false);
   });
 
   /*
@@ -2487,7 +2559,7 @@
     const baru = [];
     files.forEach((file) => {
       const mime = file.type || tebakMime(file.name);
-      const jenis = mime.indexOf('image/') === 0 ? 'foto' : mime.indexOf('video/') === 0 ? 'video' : 'file';
+      const jenis = jenisDariMime(mime);
       const item = {
         id: 'tmp' + (++nomorTmp) + '-' + Date.now(), albumId: album.id, nama: file.name || 'file',
         jenis: jenis, mime: mime, ukuran: file.size, dibuat: new Date().toISOString(),
@@ -2667,6 +2739,7 @@
 
   function selesaiUnggah(t, item, blob) {
     const tmpId = t.item.id;
+    rapikanJenis([item]);
     penggantiTmp.set(tmpId, item);
     tugasUnggah.delete(tmpId);
     const m = cacheFile.get(tmpId);
@@ -2714,7 +2787,7 @@
   /** Kompres foto (jika perlu), buat thumbnail, dan beri nama file. */
   async function siapkanFile(file, dariKamera) {
     const mime = file.type || tebakMime(file.name);
-    const jenis = mime.indexOf('image/') === 0 ? 'foto' : mime.indexOf('video/') === 0 ? 'video' : 'file';
+    const jenis = jenisDariMime(mime);
     let blob = file;
     let outMime = mime;
     let nama = file.name || '';
@@ -2741,7 +2814,7 @@
 
     if (dariKamera || !nama || /^(image|video|photo|IMG|VID)?[-_ ]?\d*\.(jpe?g|png|mp4|webm|3gp|mov)$/i.test(nama) && nama.length < 12) {
       const ext = (nama.split('.').pop() || '').toLowerCase();
-      nama = (jenis === 'video' ? 'Video ' : jenis === 'foto' ? 'Foto ' : 'File ') + capWaktu() + '.' + (ext && ext.length <= 4 && nama.includes('.') ? ext : ekstensiDariMime(outMime));
+      nama = (jenis === 'video' ? 'Video ' : jenis === 'foto' ? 'Foto ' : jenis === 'audio' ? 'Audio ' : 'File ') + capWaktu() + '.' + (ext && ext.length <= 4 && nama.includes('.') ? ext : ekstensiDariMime(outMime));
     }
     return { blob: blob, mime: outMime || 'application/octet-stream', nama: nama, thumb: thumb, thumbJanji: thumbJanji };
   }
@@ -2823,11 +2896,13 @@
   function tebakMime(nama) {
     const ext = String(nama || '').split('.').pop().toLowerCase();
     return ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic',
-      mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', pdf: 'application/pdf' })[ext] || 'application/octet-stream';
+      mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', pdf: 'application/pdf',
+      mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac', flac: 'audio/flac' })[ext] || 'application/octet-stream';
   }
   function ekstensiDariMime(mime) {
     return ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic',
-      'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp', 'application/pdf': 'pdf' })[mime] || 'bin';
+      'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp', 'application/pdf': 'pdf',
+      'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/wav': 'wav', 'audio/ogg': 'ogg', 'audio/aac': 'aac', 'audio/flac': 'flac' })[mime] || 'bin';
   }
   function gantiEkstensi(nama, ext) {
     if (!nama) return nama;
