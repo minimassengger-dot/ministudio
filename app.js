@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const VERSI = '6.2.0';
+  const VERSI = '6.4.1';
   const KUNCI = { kode: 'ms_kode', url: 'ms_url', album: 'ms_album_cache', folder: 'ms_folder_url', kualitas: 'ms_kualitas' };
   const POTONGAN_UNGGAH = 8 * 1024 * 1024;   // kelipatan 256 KB (syarat Drive)
   const BATAS_SEKALI_KIRIM = 8 * 1024 * 1024; // file sekecil ini dikirim dalam satu permintaan
@@ -1565,9 +1565,10 @@
   });
   $('pilihHasilAi').addEventListener('change', () => {
     const input = $('pilihHasilAi');
-    const files = Array.from(input.files || []);
+    const files = Array.from(input.files || []).filter((f) => (f.type || tebakMime(f.name)).indexOf('image/') === 0);
     input.value = '';
-    if (!files.length || !itemAi) return;
+    if (!files.length) return toast('Pilih file gambar hasil AI.', true);
+    if (!itemAi) return;
     const album = albums.find((a) => a.id === itemAi.albumId) || albumAktif;
     if (!album) return;
     const ai = AI[elAi.pilih.value] || AI.chatgpt;
@@ -1843,6 +1844,294 @@
   const WARNA_ED = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#ffffff', '#111111'];
   const UKURAN_KERJA = 2560;
 
+  /* ===================== Latar putih (hapus latar di HP) ===================== */
+  // Model ISNet (Apache 2.0, dikompres uint8) dijalankan dengan onnxruntime-web (MIT) di browser.
+  // File model dipecah 2 (isnet-1.bin, isnet-2.bin) supaya bisa diunggah lewat web GitHub.
+  const lt = { aktif: false, siap: null, c1024: null, mask: null, px: null, garis: [], mode: 'hapus', kuas: 30, tol: 28, ambang: 15, warna: '#ffffff', otomatis: false, sibuk: false };
+  let ortSesi = null;
+
+  function muatSkripOrt() {
+    if (window.ort) return Promise.resolve(window.ort);
+    return new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = 'ort.wasm.min.js?v=1.31.1';
+      sc.onload = () => (window.ort ? resolve(window.ort) : reject(new Error('Mesin hapus latar tidak termuat.')));
+      sc.onerror = () => reject(new Error('File ort.wasm.min.js belum ada di GitHub.'));
+      document.head.appendChild(sc);
+    });
+  }
+  async function ambilDenganProgres(url, onByte) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('File ' + url + ' belum ada di GitHub.');
+    if (!res.body || !res.body.getReader) { const b = new Uint8Array(await res.arrayBuffer()); onByte(b.length); return b; }
+    const r = res.body.getReader(), bagian = [];
+    let n = 0;
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) break;
+      bagian.push(value); n += value.length; onByte(value.length);
+    }
+    const out = new Uint8Array(n);
+    let o = 0;
+    bagian.forEach((b) => { out.set(b, o); o += b.length; });
+    return out;
+  }
+  async function siapkanModelLatar(status) {
+    if (ortSesi) return ortSesi;
+    const ort = await muatSkripOrt();
+    ort.env.wasm.wasmPaths = location.href.replace(/[#?].*$/, '').replace(/[^/]*$/, '');
+    ort.env.wasm.numThreads = 1;
+    // Model dan mesin dipecah kecil-kecil supaya bisa diunggah lewat web GitHub.
+    const MODEL = ['isnet-1.bin', 'isnet-2.bin', 'isnet-3.bin', 'isnet-4.bin', 'isnet-5.bin'];
+    const MESIN = ['ort-wasm-1.bin', 'ort-wasm-2.bin'];
+    const TOTAL = 46360717 + 14848852;
+    let dapat = 0;
+    const lapor = (n) => { dapat += n; status('Mengunduh model (sekali saja)… ' + Math.min(99, Math.round(dapat / TOTAL * 100)) + '%'); };
+    status('Mengunduh model (sekali saja)… 0%');
+    const gabung = (daftar) => {
+      const out = new Uint8Array(daftar.reduce((n, x) => n + x.length, 0));
+      let o = 0;
+      daftar.forEach((x) => { out.set(x, o); o += x.length; });
+      return out;
+    };
+    const bagian = await Promise.all(MODEL.concat(MESIN).map((f) => ambilDenganProgres(f, lapor)));
+    const model = gabung(bagian.slice(0, MODEL.length));
+    ort.env.wasm.wasmBinary = gabung(bagian.slice(MODEL.length)).buffer;
+    status('Menyiapkan mesin…');
+    ortSesi = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
+    return ortSesi;
+  }
+
+  function ukuranMask() {
+    const W = ed.base.width, H = ed.base.height, k = Math.min(1, 1600 / Math.max(W, H));
+    return { w: Math.max(1, Math.round(W * k)), h: Math.max(1, Math.round(H * k)), k: k };
+  }
+  function mulaiLatar() {
+    const u = ukuranMask();
+    lt.aktif = true; lt.garis = []; lt.otomatis = false; lt.c1024 = null; lt.pesan = '';
+    lt.mask = document.createElement('canvas'); lt.mask.width = u.w; lt.mask.height = u.h;
+    const kecil = document.createElement('canvas'); kecil.width = u.w; kecil.height = u.h;
+    const kc = kecil.getContext('2d');
+    kc.drawImage(ed.base, 0, 0, u.w, u.h);
+    lt.px = kc.getImageData(0, 0, u.w, u.h);
+    bangunMask();
+  }
+
+  /** Mask dasar (semua objek, atau hasil model + ambang tepi), lalu ulangi semua coretan kuas/ketuk. */
+  function bangunMask() {
+    const m = lt.mask, ctx = m.getContext('2d');
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, m.width, m.height);
+    if (lt.raw) {
+      const c = lt.c1024 || (lt.c1024 = document.createElement('canvas'));
+      c.width = 1024; c.height = 1024;
+      const cc = c.getContext('2d');
+      const img = cc.createImageData(1024, 1024);
+      const t = lt.ambang / 100, w = 0.55;
+      for (let i = 0; i < lt.raw.length; i++) {
+        const v = Math.max(0, Math.min(1, (lt.raw[i] - t) / w));
+        img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255;
+        img.data[i * 4 + 3] = Math.round(v * 255);
+      }
+      cc.putImageData(img, 0, 0);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(c, 0, 0, m.width, m.height);
+    } else {
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, m.width, m.height);
+    }
+    lt.garis.forEach((g) => terapkanGaris(ctx, g));
+  }
+  function terapkanGaris(ctx, g) {
+    if (g.t === 'isi') return isiLatar(ctx, g);
+    ctx.save();
+    ctx.globalCompositeOperation = g.t === 'hapus' ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = ctx.fillStyle = '#fff';
+    ctx.lineWidth = g.r * 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    g.pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    if (g.pts.length === 1) ctx.lineTo(g.pts[0][0] + 0.1, g.pts[0][1]);
+    ctx.stroke();
+    ctx.restore();
+  }
+  /** Ketuk latar: warna serupa yang tersambung dengan titik ketuk dijadikan latar. */
+  function isiLatar(ctx, g) {
+    const W = lt.mask.width, H = lt.mask.height, d = lt.px.data;
+    const x0 = Math.round(g.x), y0 = Math.round(g.y);
+    if (x0 < 0 || y0 < 0 || x0 >= W || y0 >= H) return;
+    const i0 = (y0 * W + x0) * 4, r0 = d[i0], g0 = d[i0 + 1], b0 = d[i0 + 2];
+    const tol2 = g.tol * g.tol * 3;
+    const tanda = new Uint8Array(W * H), tumpuk = [y0 * W + x0];
+    tanda[y0 * W + x0] = 1;
+    while (tumpuk.length) {
+      const p = tumpuk.pop(), x = p % W, y = (p - x) / W;
+      const tetangga = [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1];
+      for (const q of tetangga) {
+        if (q < 0 || tanda[q]) continue;
+        const j = q * 4, dr = d[j] - r0, dg = d[j + 1] - g0, db = d[j + 2] - b0;
+        if (dr * dr + dg * dg + db * db <= tol2) { tanda[q] = 1; tumpuk.push(q); }
+      }
+    }
+    const img = ctx.getImageData(0, 0, W, H), a = img.data;
+    for (let p = 0; p < tanda.length; p++) {
+      if (!tanda[p]) continue;
+      a[p * 4 + 3] = 0;
+      // lebarkan 1 px supaya tidak ada garis tepi warna latar lama
+      const x = p % W;
+      if (x > 0) a[(p - 1) * 4 + 3] = Math.min(a[(p - 1) * 4 + 3], 90);
+      if (x < W - 1) a[(p + 1) * 4 + 3] = Math.min(a[(p + 1) * 4 + 3], 90);
+      if (p >= W) a[(p - W) * 4 + 3] = Math.min(a[(p - W) * 4 + 3], 90);
+      if (p + W < tanda.length) a[(p + W) * 4 + 3] = Math.min(a[(p + W) * 4 + 3], 90);
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  /** Bersihkan hasil model: buang bintik kecil yang jauh dari objek utama. */
+  function bersihkanMask(o) {
+    const N = 1024, fg = new Uint8Array(N * N);
+    for (let i = 0; i < o.length; i++) fg[i] = o[i] > 0.5 ? 1 : 0;
+    const label = new Int32Array(N * N), ukuran = [0];
+    let n = 0;
+    for (let s = 0; s < fg.length; s++) {
+      if (!fg[s] || label[s]) continue;
+      n++; let jml = 0; const st = [s]; label[s] = n;
+      while (st.length) {
+        const p = st.pop(); jml++;
+        const x = p % N;
+        const tt = [x > 0 ? p - 1 : -1, x < N - 1 ? p + 1 : -1, p - N, p + N];
+        for (const q of tt) if (q >= 0 && q < fg.length && fg[q] && !label[q]) { label[q] = n; st.push(q); }
+      }
+      ukuran.push(jml);
+    }
+    const maks = Math.max.apply(null, ukuran);
+    const simpan = new Uint8Array(N * N);
+    for (let i = 0; i < label.length; i++) if (label[i] && ukuran[label[i]] >= 0.02 * maks) simpan[i] = 1;
+    // daerah dekat objek (12 px) boleh tetap semi-transparan, sisanya dibuang
+    const R = 12, ii = new Int32Array((N + 1) * (N + 1));
+    for (let y = 0; y < N; y++) {
+      let baris = 0;
+      for (let x = 0; x < N; x++) { baris += simpan[y * N + x]; ii[(y + 1) * (N + 1) + x + 1] = ii[y * (N + 1) + x + 1] + baris; }
+    }
+    for (let y = 0; y < N; y++) {
+      const y1 = Math.max(0, y - R), y2 = Math.min(N, y + R + 1);
+      for (let x = 0; x < N; x++) {
+        const x1 = Math.max(0, x - R), x2 = Math.min(N, x + R + 1);
+        const s = ii[y2 * (N + 1) + x2] - ii[y1 * (N + 1) + x2] - ii[y2 * (N + 1) + x1] + ii[y1 * (N + 1) + x1];
+        if (!s) o[y * N + x] = 0;
+      }
+    }
+    return o;
+  }
+
+  async function latarOtomatis(status) {
+    if (lt.sibuk) return;
+    lt.sibuk = true;
+    try {
+      const sesi = await siapkanModelLatar(status);
+      status('Memisahkan objek dari latar… (bisa 10–40 detik di HP)');
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
+      const N = 1024, c = document.createElement('canvas');
+      c.width = N; c.height = N;
+      const cc = c.getContext('2d');
+      cc.imageSmoothingQuality = 'high';
+      cc.drawImage(ed.base, 0, 0, N, N);
+      const d = cc.getImageData(0, 0, N, N).data, inp = new Float32Array(3 * N * N);
+      for (let i = 0, j = 0; i < N * N; i++, j += 4) {
+        inp[i] = d[j] / 255 - 0.5; inp[i + N * N] = d[j + 1] / 255 - 0.5; inp[i + 2 * N * N] = d[j + 2] / 255 - 0.5;
+      }
+      const t = new window.ort.Tensor('float32', inp, [1, 3, N, N]);
+      const hasil = await sesi.run({ [sesi.inputNames[0]]: t });
+      const o = Float32Array.from(hasil[sesi.outputNames[0]].data);
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < o.length; i++) { if (o[i] < mn) mn = o[i]; if (o[i] > mx) mx = o[i]; }
+      for (let i = 0; i < o.length; i++) o[i] = (o[i] - mn) / (mx - mn || 1);
+      lt.raw = bersihkanMask(o);
+      lt.otomatis = true;
+      bangunMask();
+      status('Selesai. Rapikan dengan kuas kalau ada yang kurang pas, lalu tekan Terapkan.');
+    } catch (e) {
+      console.error(e);
+      status('Gagal: ' + (e && e.message ? e.message : e) + '. Pakai "Ketuk latar" atau kuas.');
+    } finally {
+      lt.sibuk = false;
+      gambarEditor();
+    }
+  }
+
+  /** Gambar foto dengan latar baru (untuk pratinjau dan saat diterapkan). */
+  function komposLatar(sumberCtx, W, H, filter) {
+    const tmp = document.createElement('canvas');
+    tmp.width = W; tmp.height = H;
+    const t = tmp.getContext('2d');
+    t.filter = filter || 'none';
+    t.drawImage(ed.base, 0, 0);
+    t.filter = 'none';
+    t.globalCompositeOperation = 'destination-in';
+    t.imageSmoothingQuality = 'high';
+    t.drawImage(lt.mask, 0, 0, W, H);
+    sumberCtx.fillStyle = lt.warna;
+    sumberCtx.fillRect(0, 0, W, H);
+    sumberCtx.drawImage(tmp, 0, 0);
+  }
+  /**
+   * Versi rapi untuk hasil akhir: warna tepi dibersihkan dari sisa warna latar lama
+   * (warna latar di sekitar diperkirakan dengan blur, lalu dikurangkan dari piksel tepi).
+   */
+  function komposLatarRapi(W, H) {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    // alpha objek
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(lt.mask, 0, 0, W, H);
+    const A = ctx.getImageData(0, 0, W, H).data;
+    // perkiraan warna latar lama di sekitar tepi (dihitung di ukuran setengah supaya cepat)
+    const w2 = Math.max(1, Math.round(W / 2)), h2 = Math.max(1, Math.round(H / 2));
+    const bg = document.createElement('canvas'); bg.width = w2; bg.height = h2;
+    const bc = bg.getContext('2d');
+    bc.drawImage(ed.base, 0, 0, w2, h2);
+    bc.globalCompositeOperation = 'destination-out';
+    bc.drawImage(lt.mask, 0, 0, w2, h2);
+    const bl = document.createElement('canvas'); bl.width = w2; bl.height = h2;
+    const blc = bl.getContext('2d');
+    blc.filter = 'blur(' + Math.max(4, Math.round(Math.max(w2, h2) / 120)) + 'px)';
+    blc.drawImage(bg, 0, 0);
+    blc.filter = 'none';
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(bl, 0, 0, W, H);
+    const B = ctx.getImageData(0, 0, W, H).data;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(ed.base, 0, 0);
+    const out = ctx.getImageData(0, 0, W, H), I = out.data;
+    const lw = parseInt(lt.warna.slice(1), 16), wr = lw >> 16, wg = (lw >> 8) & 255, wb = lw & 255;
+    for (let i = 0; i < I.length; i += 4) {
+      const a = A[i + 3] / 255;
+      if (a >= 0.99) continue;
+      if (a <= 0.01) { I[i] = wr; I[i + 1] = wg; I[i + 2] = wb; I[i + 3] = 255; continue; }
+      const adaB = B[i + 3] > 8;
+      let r = I[i], g = I[i + 1], b = I[i + 2];
+      if (adaB) {
+        r = Math.min(255, Math.max(0, (r - (1 - a) * B[i]) / a));
+        g = Math.min(255, Math.max(0, (g - (1 - a) * B[i + 1]) / a));
+        b = Math.min(255, Math.max(0, (b - (1 - a) * B[i + 2]) / a));
+      }
+      I[i] = r * a + wr * (1 - a); I[i + 1] = g * a + wg * (1 - a); I[i + 2] = b * a + wb * (1 - a); I[i + 3] = 255;
+    }
+    ctx.putImageData(out, 0, 0);
+    return c;
+  }
+
+  function terapkanLatar() {
+    if (!lt.aktif) return;
+    const ubah = lt.otomatis || lt.garis.length;
+    if (ubah) {
+      simpanRiwayat();
+      ed.base = komposLatarRapi(ed.base.width, ed.base.height);
+    }
+    lt.aktif = false; lt.raw = null; lt.mask = null; lt.px = null; lt.garis = [];
+    return ubah;
+  }
+  function batalLatar() { lt.aktif = false; lt.raw = null; lt.mask = null; lt.px = null; lt.garis = []; }
+
   async function bukaEditor(item) {
     if (!item) return;
     if (item.jenis !== 'foto') return toast('Editor hanya untuk foto.');
@@ -1857,6 +2146,7 @@
     ed.item = item;
     ed.filter = { terang: 100, kontras: 100, saturasi: 100 };
     ed.anot = []; ed.riwayat = []; ed.crop = null; ed.berubah = false;
+    batalLatar(); ed.alat = '';
     history.pushState({ layar: 'edit' }, '');
     ed.el.hidden = false;
     pilihAlat('atur');
@@ -1875,6 +2165,8 @@
     ed.berubah = true;
   }
   function urungkan() {
+    if (lt.aktif && lt.garis.length) { lt.garis.pop(); bangunMask(); gambarEditor(); return; }
+    if (lt.aktif && lt.otomatis) { lt.raw = null; lt.otomatis = false; bangunMask(); pilihAlat('latar'); return; }
     const r = ed.riwayat.pop();
     if (!r) return toast('Tidak ada yang bisa diurungkan.');
     ed.base = r.base; ed.filter = r.filter; ed.anot = r.anot;
@@ -1941,9 +2233,12 @@
     if (kanvas.height !== H) kanvas.height = H;
     const ctx = kanvas.getContext('2d');
     ctx.clearRect(0, 0, W, H);
-    ctx.filter = filterCss(ed.filter);
-    ctx.drawImage(ed.base, 0, 0);
-    ctx.filter = 'none';
+    if (lt.aktif && lt.mask) komposLatar(ctx, W, H, filterCss(ed.filter));
+    else {
+      ctx.filter = filterCss(ed.filter);
+      ctx.drawImage(ed.base, 0, 0);
+      ctx.filter = 'none';
+    }
     gambarAnotasi(ctx);
     if (denganBantu && ed.alat === 'potong' && ed.crop) {
       const c = ed.crop;
@@ -1989,6 +2284,7 @@
 
   function pilihAlat(alat) {
     if (ed.alat === 'potong' && alat !== 'potong') ed.crop = null;
+    if (ed.alat === 'latar' && alat !== 'latar' && lt.aktif && !lt.sibuk) { if (terapkanLatar()) toast('Latar diterapkan.'); }
     ed.alat = alat;
     $$('#edAlat button').forEach((b) => b.classList.toggle('aktif', b.dataset.alat === alat));
     const p = ed.panel;
@@ -2052,6 +2348,41 @@
       const s = document.createElement('span'); s.style.width = 'auto';
       s.textContent = alat === 'coret' ? 'Geser jari di foto untuk mencoret.' : 'Tarik dari pangkal ke ujung panah.';
       d.appendChild(s);
+    } else if (alat === 'latar') {
+      if (!lt.aktif) mulaiLatar();
+      const st = document.createElement('div');
+      st.className = 'latar-status';
+      const status = (t) => { lt.pesan = t; st.textContent = t; };
+      const d0 = baris();
+      const bOto = tombol(lt.otomatis ? '✨ Ulangi otomatis' : '✨ Hapus latar otomatis', () => {
+        bOto.disabled = true;
+        latarOtomatis(status).then(() => { if (ed.alat === 'latar') pilihAlat('latar'); });
+      }, 'utama');
+      if (lt.sibuk) bOto.disabled = true;
+      d0.appendChild(bOto);
+      p.appendChild(st);
+      status(lt.sibuk ? (lt.pesan || 'Sedang memproses…') : lt.pesan ? lt.pesan : lt.otomatis ? 'Rapikan dengan kuas kalau perlu, lalu tekan Terapkan.' : 'Otomatis: model diunduh sekali (±46 MB). Latar polos? Cukup pakai "Ketuk latar".');
+      const pil = document.createElement('div'); pil.className = 'pil'; p.appendChild(pil);
+      [['hapus', 'Kuas hapus'], ['balik', 'Kuas kembalikan'], ['ketuk', 'Ketuk latar']].forEach(([m, n]) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = n; b.className = lt.mode === m ? 'aktif' : '';
+        b.addEventListener('click', () => { lt.mode = m; pilihAlat('latar'); });
+        pil.appendChild(b);
+      });
+      if (lt.mode === 'ketuk') geser('Kemiripan', 5, 80, lt.tol, (n) => { lt.tol = n; });
+      else geser('Kuas', 6, 120, lt.kuas, (n) => { lt.kuas = n; });
+      if (lt.otomatis) geser('Tepi', 2, 60, lt.ambang, (n) => { lt.ambang = n; bangunMask(); gambarEditor(); });
+      const d2 = baris();
+      const sp = document.createElement('span'); sp.textContent = 'Latar'; d2.appendChild(sp);
+      [['#ffffff', 'Putih'], ['#f3f4f6', 'Abu muda']].forEach(([w, n]) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'tombol' + (lt.warna === w ? ' utama' : ''); b.textContent = n;
+        b.addEventListener('click', () => { lt.warna = w; pilihAlat('latar'); });
+        d2.appendChild(b);
+      });
+      const d3 = baris();
+      d3.appendChild(tombol('Terapkan', () => { if (terapkanLatar()) toast('Latar diterapkan.'); pilihAlat('latar'); }, 'utama'));
+      d3.appendChild(tombol('Batal', () => { batalLatar(); mulaiLatar(); pilihAlat('latar'); }));
     } else if (alat === 'teks') {
       pilihWarna();
       geser('Ukuran', 2, 16, ed.ukuranTeks, (n) => { ed.ukuranTeks = n; });
@@ -2139,6 +2470,20 @@
     ed.kanvas.setPointerCapture(ev.pointerId);
     const p = titikBase(ev);
     const u = skalaLayar();
+    if (ed.alat === 'latar' && lt.aktif && !lt.sibuk) {
+      const k = lt.mask.width / ed.base.width;
+      ed.berubah = true;
+      if (lt.mode === 'ketuk') {
+        lt.garis.push({ t: 'isi', x: p[0] * k, y: p[1] * k, tol: lt.tol });
+        bangunMask(); gambarEditor();
+        return;
+      }
+      lt.garis.push({ t: lt.mode, r: lt.kuas / 2 * u * k, pts: [[p[0] * k, p[1] * k]] });
+      ed.tarik = { mode: 'kuasLatar' };
+      terapkanGaris(lt.mask.getContext('2d'), lt.garis[lt.garis.length - 1]);
+      gambarEditor();
+      return;
+    }
     if (ed.alat === 'coret') {
       simpanRiwayat();
       ed.anot.push({ t: 'garis', c: ed.warna, w: ed.tebal * u, pts: [p] });
@@ -2163,6 +2508,14 @@
     if (!ed.tarik) return;
     const p = titikBase(ev);
     const t = ed.tarik;
+    if (t.mode === 'kuasLatar') {
+      const k = lt.mask.width / ed.base.width, g = lt.garis[lt.garis.length - 1];
+      g.pts.push([p[0] * k, p[1] * k]);
+      const ctx = lt.mask.getContext('2d');
+      terapkanGaris(ctx, { t: g.t, r: g.r, pts: g.pts.slice(-2) });
+      gambarEditor();
+      return;
+    }
     const W = ed.base.width, H = ed.base.height;
     const batas = (v, a, b) => Math.max(a, Math.min(b, v));
     if (t.mode === 'garis') ed.anot[ed.anot.length - 1].pts.push(p);
@@ -2234,6 +2587,8 @@
   $('edSimpan').addEventListener('click', async () => {
     const item = ed.item;
     if (!item || !ed.base) return;
+    if (lt.sibuk) return toast('Tunggu sampai hapus latar selesai.');
+    if (lt.aktif) terapkanLatar();
     if (!ed.berubah) return toast('Belum ada perubahan.');
     const b = $('edSimpan');
     b.disabled = true;
@@ -2513,11 +2868,12 @@
       { teks: '📷  Ambil foto', aksi: () => el.pilihFoto.click() },
       { teks: '🎥  Rekam video', aksi: () => el.pilihVideo.click() },
       { teks: '🖼️  Pilih dari galeri', aksi: () => el.pilihGaleri.click() },
+      { teks: '📁  Pilih dari album Galeri / folder HP', sub: 'Buka aplikasi Galeri atau File Saya, lalu masuk ke albumnya', aksi: () => $('pilihFolder').click() },
       { teks: '🎵  Pilih musik / audio (MP3, MP4)', aksi: () => $('pilihAudio').click() }
     ]);
   }
 
-  [el.pilihFoto, el.pilihVideo, el.pilihGaleri, $('pilihAudio')].forEach((input) => {
+  [el.pilihFoto, el.pilihVideo, el.pilihGaleri, $('pilihAudio'), $('pilihFolder')].forEach((input) => {
     input.addEventListener('change', () => {
       const files = Array.from(input.files || []);
       const dariKamera = input === el.pilihFoto || input === el.pilihVideo;
